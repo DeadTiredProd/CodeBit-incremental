@@ -56,6 +56,47 @@ final class GitHubUpdater {
         return busy;
     }
 
+    /** Receives the tag of a newer release, or null when the app is current or the check failed. */
+    interface UpdateCheck {
+        void onResult(String newerTag);
+    }
+
+    /**
+     * Checks GitHub once in the background. It never downloads or installs anything by itself;
+     * the caller decides whether to ask the player.
+     */
+    void checkForNewerRelease(UpdateCheck callback) {
+        new Thread(() -> {
+            String found = null;
+            try {
+                JSONObject release = fetchLatestRelease();
+                if (release != null && findApkUrl(release) != null) {
+                    long publishedMillis = parseIsoTime(release.optString("published_at", ""));
+                    if (publishedMillis > 0 && publishedMillis > installedUpdateTime()) {
+                        found = release.optString("tag_name", "?");
+                    }
+                }
+            } catch (Exception e) {
+                // Offline or GitHub unreachable: stay quiet, the check runs again next time the game opens
+            }
+            String result = found;
+            mainHandler.post(() -> callback.onResult(result));
+        }, "github-check").start();
+    }
+
+    /** Returns the download URL of the first .apk asset in a release, or null. */
+    private static String findApkUrl(JSONObject release) {
+        JSONArray assets = release.optJSONArray("assets");
+        if (assets == null) return null;
+        for (int i = 0; i < assets.length(); i++) {
+            JSONObject asset = assets.optJSONObject(i);
+            if (asset != null && asset.optString("name", "").toLowerCase(Locale.US).endsWith(".apk")) {
+                return asset.optString("browser_download_url", null);
+            }
+        }
+        return null;
+    }
+
     /** Runs the whole check, download and install flow on a background thread. */
     void start(Listener listener) {
         if (busy) return;

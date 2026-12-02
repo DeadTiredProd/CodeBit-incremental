@@ -188,6 +188,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     // SETTINGS > UPDATE FROM GITHUB
     private final GitHubUpdater updater;
     private volatile String updateStatus = "";   // last message from the updater, shown on SETTINGS
+    private volatile String updateAvailableTag = null;     // set when GitHub has a newer release than this install
+    private volatile boolean updatePromptDismissed = false; // LATER was pressed during this app session
 
     // Tutorial: shown once when the first round starts; SETTINGS > REPLAY TUTORIAL shows it again
     private static final String[] TUTORIAL_TITLES = {
@@ -342,6 +344,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
         dragSlop = 10f * context.getResources().getDisplayMetrics().density;
         updater = new GitHubUpdater(context);
+        // Check for a newer release each time the game opens; the prompt shows on the main menu
+        updater.checkForNewerRelease(tag -> updateAvailableTag = tag);
         shopPanelPaint.setColor(COLOR_PANEL);
         shopBorderPaint.setColor(COLOR_ACCENT);
         shopBorderPaint.setStyle(Paint.Style.STROKE);
@@ -541,6 +545,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private void handleTouchDown(float x, float y) {
         if (tutorialActive) {
             handleTutorialClick(x, y);   // the tutorial overlay takes all touches
+            return;
+        }
+        if (updatePromptVisible()) {
+            handleUpdatePromptClick(x, y);   // the update prompt takes all touches while it is up
             return;
         }
         listDragging = false;
@@ -1824,6 +1832,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             } else {
                 drawMenu(canvas);
             }
+            if (updatePromptVisible()) drawUpdatePrompt(canvas);
             return;
         }
 
@@ -2052,8 +2061,63 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private float[] tutorialFireRect() {
         float[] p = tutorialPanelRect();
         float cx = (p[0] + p[2]) / 2f;
-        float top = p[1] + 300f;
-        return new float[]{cx - 130f, top, cx + 130f, top + 100f};
+        // Ends above the page counter (drawn at p[3] - 170) with a clear gap
+        float top = p[1] + 265f;
+        return new float[]{cx - 130f, top, cx + 130f, top + 96f};
+    }
+
+    // ===== Update prompt: shown on the main menu when GitHub has a newer release =====
+    private boolean updatePromptVisible() {
+        return updateAvailableTag != null && !updatePromptDismissed
+                && showMenu && !showSettings && !showStats && !showCharacter;
+    }
+
+    private float[] updatePanelRect() {
+        float top = getHeight() * 0.30f;
+        return new float[]{SHOP_MARGIN, top, getWidth() - SHOP_MARGIN, top + 400f};
+    }
+
+    private float[] updateNowRect() {
+        float[] p = updatePanelRect();
+        float mid = (p[0] + p[2]) / 2f;
+        return new float[]{p[0] + 30f, p[3] - 130f, mid - 10f, p[3] - 30f};
+    }
+
+    private float[] updateLaterRect() {
+        float[] p = updatePanelRect();
+        float mid = (p[0] + p[2]) / 2f;
+        return new float[]{mid + 10f, p[3] - 130f, p[2] - 30f, p[3] - 30f};
+    }
+
+    private void handleUpdatePromptClick(float x, float y) {
+        if (inside(updateNowRect(), x, y)) {
+            if (!updater.isBusy()) updater.start(status -> updateStatus = status);
+        } else if (inside(updateLaterRect(), x, y)) {
+            updatePromptDismissed = true;
+        }
+    }
+
+    private void drawUpdatePrompt(Canvas canvas) {
+        canvas.drawRect(0, 0, getWidth(), getHeight(), dimPaint);
+        float[] p = updatePanelRect();
+        canvas.drawRoundRect(p[0], p[1], p[2], p[3], 24f, 24f, shopPanelPaint);
+        canvas.drawRoundRect(p[0], p[1], p[2], p[3], 24f, 24f, shopBorderPaint);
+
+        drawCenteredText(canvas, "UPDATE AVAILABLE", p[1] + 80f, titlePaint(48f));
+
+        // Once the update starts, the prompt shows the updater's progress instead
+        String message = updateStatus.isEmpty()
+                ? "Version " + updateAvailableTag + " is on GitHub. Update now?"
+                : updateStatus;
+        smallText.setTextSize(34f);
+        float y = p[1] + 160f;
+        for (String line : wrapText(message, p[2] - p[0] - 80f, smallText)) {
+            canvas.drawText(line, p[0] + 40f, y, smallText);
+            y += 48f;
+        }
+
+        drawButton(canvas, updateLaterRect(), "LATER");
+        drawPrimaryButton(canvas, updateNowRect(), updater.isBusy() ? "WORKING..." : "UPDATE NOW");
     }
 
     // Works like the real FIRE button: hold to fire, swipe up to lock AUTO, tap to unlock.

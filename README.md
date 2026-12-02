@@ -24,6 +24,10 @@ SETTINGS > **UPDATE FROM GITHUB** downloads the APK attached to the latest GitHu
 2. Create a GitHub Release with a tag and attach the `.apk` as an asset.
 3. Build with the **same signing key** as the installed app. Android refuses an update signed with a different key.
 
+Each time the game opens it checks GitHub in the background. If a newer release is found, an
+**UPDATE AVAILABLE** prompt appears on the main menu. UPDATE NOW downloads it and opens the installer.
+LATER hides the prompt until the next time the game opens.
+
 If the repo has no release yet, the button reports "No GitHub release found yet". If the installed app
 is already newer than the latest release, it reports "Already up to date".
 
