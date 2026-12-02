@@ -15,6 +15,18 @@ A simple top-down survival game written in **Java** for Android.
 ```
 APK location: `app/build/outputs/apk/debug/app-debug.apk`
 
+## Updating from GitHub
+
+SETTINGS > **UPDATE FROM GITHUB** downloads the APK attached to the latest GitHub Release of
+`DeadTiredProd/CodeBit-incremental` and opens Android's installer. To publish an update:
+
+1. Build the APK (`./gradlew assembleDebug`).
+2. Create a GitHub Release with a tag and attach the `.apk` as an asset.
+3. Build with the **same signing key** as the installed app. Android refuses an update signed with a different key.
+
+If the repo has no release yet, the button reports "No GitHub release found yet". If the installed app
+is already newer than the latest release, it reports "Already up to date".
+
 ## Game Features
 
 - Player is a circle fixed in the center of the screen
@@ -45,7 +57,9 @@ APK location: `app/build/outputs/apk/debug/app-debug.apk`
 | Projectile Speed    | 600        | How fast player projectiles travel                  |
 | Shield Regen        | 2.0 /s     | Shield points regenerated per second                |
 | Shield Regen Delay  | 3.0 s      | Time after taking damage before shield starts regen |
+| Greed               | 1.0x       | Multiplier on Code Bits earned per kill             |
 
+- Greed costs 5× the normal upgrade price for the same level
 - Most stats: higher level = higher value (×1.5 each level)
 - **Regen Delay**: higher level = *shorter* delay (÷1.5 each level)
 
@@ -54,4 +68,5 @@ APK location: `app/build/outputs/apk/debug/app-debug.apk`
 - Fully automatic combat
 - After death → upgrade shop
 - Tap upgrades to spend Code Bits
+- Drag inside the shop border to scroll the upgrade list
 - Tap **START NEXT RUN** to begin again

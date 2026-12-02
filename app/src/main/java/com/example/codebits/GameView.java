@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Typeface;
 import android.os.Build;
 import android.os.VibrationEffect;
@@ -22,10 +23,40 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     private GameThread thread;
 
-    // Player
+    // Player (slides between targets; drifts back to centre when there is no target)
     private float playerX = 0f;
     private float playerY = 0f;
     private final float playerRadius = 45f;
+    private static final float PROJECTILE_RADIUS = 10f;
+    // Base movement speed is defined as a 20 deg/s turn rate (turn rad/s = movementSpeed / playerRadius, playerRadius = 45)
+    private static final float BASE_MOVEMENT_SPEED = (float) (Math.toRadians(20.0) * 45.0);
+
+    // Damage multiplier tuning
+    private static final float MULTI_PER_KILL = 0.0001f;
+    private static final float MULTI_MINI_BOSS_KILL = 0.001f;
+    private static final float MULTI_BOSS_KILL = 0.01f;
+    private static final float MULTI_NO_DAMAGE_STEP = 1f;
+    private static final float NO_DAMAGE_WINDOW = 60f;   // seconds without health damage per bonus
+    private static final int MULTIPLIER_UNLOCK_COST = 1000000;
+
+    // Number of enemy types tracked in stats (Normal, Tank, Runner, Mini-Boss, Boss)
+    private static final int ENEMY_TYPE_COUNT = 5;
+
+    // Enemies get stronger, faster and worth more for each boss killed this round
+    private static final float ENEMY_MULT_PER_BOSS = 0.5f;
+
+    // Upgrade shop rows
+    private static final int UPGRADE_ROWS = 11;
+    private static final int MULTIPLIER_ROW = 10;
+    private static final float ROW_HEIGHT = 72f;
+    private static final float ROW_GAP = 8f;
+    private static final int GREED_ROW = 9;
+    private static final int GREED_COST_MULTIPLIER = 5;   // Greed costs 5x the normal upgrade price
+    // Shop border: header holds the title, the list scrolls in the middle, footer holds the bottom button
+    private static final float SHOP_MARGIN = 40f;
+    private static final float SHOP_HEADER_H = 180f;
+    private static final float SHOP_FOOTER_H = 160f;
+    private static final float SECTION_HEADER_H = 56f;   // STATS section heading height
 
     // Stats
     public float maxHealth = 100f;
@@ -35,6 +66,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     public float projectileSpeed = 600f;
     public float shieldRegen = 2.0f;
     public float shieldRegenDelay = 3.0f;
+    public float healthRegen = 0f;          // per second (shown per minute in the shop)
+    public float movementSpeed = BASE_MOVEMENT_SPEED;
+    public float greedMultiplier = 1f;      // Code Bits earned per kill (x1.5 per level)
 
     public float currentHealth = maxHealth;
     public float currentShield = maxShield;
@@ -47,18 +81,66 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     public int projectileSpeedLevel = 0;
     public int shieldRegenLevel = 0;
     public int shieldRegenDelayLevel = 0;
+    public int healthRegenLevel = 0;
+    public int movementSpeedLevel = 0;
+    public int greedLevel = 0;
     public int codeBits = 0;
+    private int codeBitsSpent = 0;          // lifetime spend on upgrades, refunded on reset
+    private boolean multiplierUnlocked = false;
 
     // Game state
     private float gameTime = 0f;
     private boolean isGameOver = false;
-    private boolean showUpgradeScreen = false;
-    private boolean showMenu = true;   // main menu shown on launch
-    private boolean showSettings = false; // settings screen inside the menu
+    private boolean showUpgradeScreen = false;  // death shop
+    private boolean showMenu = true;            // main menu shown on launch
+    private boolean showSettings = false;       // settings screen (main menu or pause menu)
+    private boolean showStats = false;          // stats screen inside the main menu
+    private boolean showCharacter = false;      // character / upgrade screen inside the main menu
+    private boolean resetArmed = false;         // first tap of RESET STATS; second tap confirms
+    private boolean paused = false;             // in-round pause menu
+    private boolean roundActive = false;        // a round is in progress and not yet recorded
     private boolean vibrationEnabled = true;
     private long lastVibrateTime = 0L;
     private final Vibrator vibrator;
-    private long lastDamageTime = 0L;
+
+    // Per-round tracking
+    private int roundKills = 0;
+    private int roundMiniBossKills = 0;    // mini-bosses killed this round
+    private int roundBossKills = 0;        // bosses killed this round
+    private int mainBossSpawnCount = 0;    // main bosses spawned this round (drives roman numerals)
+    private float damageMultiplier = 1f;
+    private float noDamageTime = 0f;       // seconds since last health damage
+    private float lastDamageGameTime = 0f; // game time of last hit of any kind (shield regen delay)
+    private float lastAttackGameTime = 0f;
+    private float aimAngle = (float) -Math.PI / 2f;  // current aim direction in radians (starts pointing up)
+    private float aimDirX = 0f;                      // unit vector derived from aimAngle
+    private float aimDirY = -1f;
+    private volatile boolean firePressed = false;    // shooting now: FIRE held or auto-fire on
+    private boolean autoFire = false;                // swipe-down lock: keeps firing after release
+    private int firePointerId = -1;                  // touch pointer currently on FIRE
+    private float fireStartY;                        // where that pointer first touched FIRE
+    private boolean fireSwiped;                      // this press already turned auto-fire on
+
+    // Upgrade list scrolling: drag to scroll, release without dragging to buy
+    private float listScroll = 0f;
+    private boolean listDragging = false;
+    private boolean listMoved = false;
+    private float listDownY;
+    private float listLastY;
+    private final float dragSlop;
+    private final Paint shopPanelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint shopBorderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint statPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+    // SETTINGS > UPDATE FROM GITHUB
+    private final GitHubUpdater updater;
+    private volatile String updateStatus = "";   // last message from the updater, shown on SETTINGS
+
+    // Persistent tracking
+    private int highscore = 0;                 // most kills in a single round
+    private float totalRoundTime = 0f;         // seconds spent in rounds, all time
+    private float longestRound = 0f;           // longest single round, seconds
+    private final int[] killsByType = new int[ENEMY_TYPE_COUNT];
 
     // Boss / Mini-Boss timers
     private float nextMiniBossTime = 30f;   // first mini boss at 30s
@@ -69,7 +151,6 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     private final List<Projectile> projectiles = new ArrayList<>();
     private final List<Enemy> enemies = new ArrayList<>();
-    private long lastAttackTime = 0L;
     private final Random random = new Random();
 
     // Paints
@@ -87,6 +168,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private final Paint barFgPaint = new Paint();
     private final Paint buttonPaint = new Paint();
     private final Paint accentPaint = new Paint();
+    private final Paint dimPaint = new Paint();
+    private final Paint aimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint firePressedPaint = new Paint();
 
     public GameView(Context context) {
         super(context);
@@ -117,8 +201,18 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         barFgPaint.setColor(Color.GREEN);
         buttonPaint.setColor(Color.parseColor("#1B263B"));
         accentPaint.setColor(Color.parseColor("#00B4D8"));
+        dimPaint.setColor(Color.argb(170, 0, 0, 0));
+        aimPaint.setColor(Color.parseColor("#FFFFFF"));
+        firePressedPaint.setColor(Color.parseColor("#EF5350"));   // shown while FIRE is held
 
         vibrator = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
+
+        dragSlop = 10f * context.getResources().getDisplayMetrics().density;
+        updater = new GitHubUpdater(context);
+        shopPanelPaint.setColor(Color.parseColor("#13263A"));
+        shopBorderPaint.setColor(Color.parseColor("#00B4D8"));
+        shopBorderPaint.setStyle(Paint.Style.STROKE);
+        shopBorderPaint.setStrokeWidth(6f);
 
         loadUpgrades();
         applyUpgrades();
@@ -132,6 +226,11 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         projectileSpeed     = (float) (600f  * Math.pow(1.5, projectileSpeedLevel));
         shieldRegen         = (float) (2.0f  * Math.pow(1.5, shieldRegenLevel));
         shieldRegenDelay    = (float) (3.0f  / Math.pow(1.5, shieldRegenDelayLevel));
+        movementSpeed       = (float) (BASE_MOVEMENT_SPEED * Math.pow(1.5, movementSpeedLevel));
+        greedMultiplier     = (float) Math.pow(1.5, greedLevel);
+        // Starts at 0; first upgrade gives 1 HP/min, then ×1.5 per level like the other stats.
+        // Stored per second for the update loop (÷60).
+        healthRegen         = healthRegenLevel == 0 ? 0f : (float) (Math.pow(1.5, healthRegenLevel - 1) / 60.0);
 
         currentHealth = maxHealth;
         currentShield = maxShield;
@@ -146,13 +245,38 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         projectileSpeedLevel    = prefs.getInt("projectileSpeedLevel", 0);
         shieldRegenLevel        = prefs.getInt("shieldRegenLevel", 0);
         shieldRegenDelayLevel   = prefs.getInt("shieldRegenDelayLevel", 0);
-        codeBits                = prefs.getInt("codeBits", 100); // new saves start with 100 Code Bits
+        healthRegenLevel        = prefs.getInt("healthRegenLevel", 0);
+        movementSpeedLevel      = prefs.getInt("movementSpeedLevel", 0);
+        greedLevel              = prefs.getInt("greedLevel", 0);
+        codeBits               = prefs.getInt("codeBits", 100); // new saves start with 100 Code Bits
         vibrationEnabled        = prefs.getBoolean("vibrationEnabled", true);
+        multiplierUnlocked      = prefs.getBoolean("multiplierUnlocked", false);
+
+        highscore               = prefs.getInt("highscore", 0);
+        totalRoundTime          = prefs.getFloat("totalRoundTime", 0f);
+        longestRound            = prefs.getFloat("longestRound", 0f);
+        for (int i = 0; i < ENEMY_TYPE_COUNT; i++) {
+            killsByType[i]      = prefs.getInt("kills_" + i, 0);
+        }
+
+        if (prefs.contains("codeBitsSpent")) {
+            codeBitsSpent = prefs.getInt("codeBitsSpent", 0);
+        } else {
+            // Older saves predate spend tracking: rebuild it from the levels already bought
+            codeBitsSpent = 0;
+            int[] levels = {healthLevel, shieldLevel, attackLevel, attackSpeedLevel, projectileSpeedLevel,
+                    shieldRegenLevel, shieldRegenDelayLevel, healthRegenLevel, movementSpeedLevel};
+            for (int lvl : levels) {
+                for (int i = 0; i < lvl; i++) codeBitsSpent += upgradeCost(i);
+            }
+            for (int i = 0; i < greedLevel; i++) codeBitsSpent += rowCost(GREED_ROW, i);
+            if (multiplierUnlocked) codeBitsSpent += MULTIPLIER_UNLOCK_COST;
+        }
     }
 
     private void saveUpgrades() {
         SharedPreferences prefs = getContext().getSharedPreferences("codebits_save", Context.MODE_PRIVATE);
-        prefs.edit()
+        SharedPreferences.Editor ed = prefs.edit()
                 .putInt("healthLevel", healthLevel)
                 .putInt("shieldLevel", shieldLevel)
                 .putInt("attackLevel", attackLevel)
@@ -160,9 +284,20 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 .putInt("projectileSpeedLevel", projectileSpeedLevel)
                 .putInt("shieldRegenLevel", shieldRegenLevel)
                 .putInt("shieldRegenDelayLevel", shieldRegenDelayLevel)
+                .putInt("healthRegenLevel", healthRegenLevel)
+                .putInt("movementSpeedLevel", movementSpeedLevel)
+                .putInt("greedLevel", greedLevel)
                 .putInt("codeBits", codeBits)
+                .putInt("codeBitsSpent", codeBitsSpent)
+                .putBoolean("multiplierUnlocked", multiplierUnlocked)
                 .putBoolean("vibrationEnabled", vibrationEnabled)
-                .apply();
+                .putInt("highscore", highscore)
+                .putFloat("totalRoundTime", totalRoundTime)
+                .putFloat("longestRound", longestRound);
+        for (int i = 0; i < ENEMY_TYPE_COUNT; i++) {
+            ed.putInt("kills_" + i, killsByType[i]);
+        }
+        ed.apply();
     }
 
     private int upgradeCost(int level) {
@@ -171,8 +306,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     @Override
     public void surfaceCreated(SurfaceHolder holder) {
-        playerX = getWidth() / 2f;
-        playerY = getHeight() / 2f;
+        playerX = homeX();
+        playerY = homeY();
         // A Thread can only be started once, so create a fresh one every time the surface comes back
         thread = new GameThread(holder, this);
         thread.setRunning(true);
@@ -194,29 +329,99 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             }
             thread = null;
         }
+        // Don't keep playing a round the player can't see - open the pause menu when they return
+        if (roundActive && !isGameOver) {
+            paused = true;
+        }
         saveUpgrades();
     }
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
-        if (event.getAction() == MotionEvent.ACTION_DOWN) {
-            // Same lock as the game loop so touch handling can't modify lists mid-update
-            synchronized (getHolder()) {
-                if (showMenu) {
-                    if (showSettings) {
-                        handleSettingsClick(event.getX(), event.getY());
-                    } else {
-                        handleMenuClick(event.getX(), event.getY());
-                    }
-                } else if (showUpgradeScreen) {
-                    handleUpgradeClick(event.getX(), event.getY());
-                } else if (isGameOver) {
-                    restartRun();
-                }
+        updateFireButton(event);
+        // Same lock as the game loop so touch handling can't modify lists mid-update
+        synchronized (getHolder()) {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    handleTouchDown(event.getX(), event.getY());
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    handleListDrag(event.getY());
+                    break;
+                case MotionEvent.ACTION_UP:
+                    handleTouchUp(true);
+                    break;
+                case MotionEvent.ACTION_CANCEL:
+                    handleTouchUp(false);
+                    break;
             }
         }
         return true;
     }
+
+    private void handleTouchDown(float x, float y) {
+        listDragging = false;
+        if (listScreenActive() && inside(listViewportRect(), x, y)) {
+            // Upgrade rows are handled on release so that a drag can scroll without buying
+            listDragging = true;
+            listMoved = false;
+            listDownY = y;
+            listLastY = y;
+            return;
+        }
+        if (tappedButton(x, y)) {
+            buttonClickVibe();
+        }
+        if (showMenu) {
+            if (showSettings) {
+                handleSettingsClick(x, y);
+            } else if (showStats) {
+                handleStatsClick(x, y);
+            } else if (showCharacter) {
+                handleCharacterClick(x, y);
+            } else {
+                handleMenuClick(x, y);
+            }
+        } else if (showUpgradeScreen) {
+            handleDeathShopClick(x, y);
+        } else if (isGameOver) {
+            restartRun();
+        } else if (paused) {
+            if (showSettings) {
+                handleSettingsClick(x, y);
+            } else {
+                handlePauseClick(x, y);
+            }
+        } else {
+            handleHudClick(x, y);
+        }
+    }
+
+    private void handleListDrag(float y) {
+        if (!listDragging) return;
+        float dy = y - listLastY;
+        listLastY = y;
+        if (!listMoved && Math.abs(y - listDownY) > dragSlop) listMoved = true;
+        if (listMoved) {
+            listScroll = Math.max(0f, Math.min(maxListScroll(), listScroll - dy));
+        }
+    }
+
+    private void handleTouchUp(boolean released) {
+        if (!listDragging) return;
+        listDragging = false;
+        if (released && !listMoved) {
+            int row = upgradeRowAt(listDownY);
+            if (row >= 0) {
+                buttonClickVibe();
+                resetArmed = false;
+                buyUpgrade(row);
+            }
+        }
+    }
+
+    private float homeX() { return getWidth() / 2f; }
+    private float homeY() { return getHeight() / 2f; }
 
     private float[] menuButtonRect(float top) {
         float w = getWidth() * 0.6f;
@@ -225,10 +430,79 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         return new float[]{left, top, left + w, top + h};
     }
 
-    private float[] startButtonRect()    { return menuButtonRect(getHeight() * 0.55f); }
-    private float[] settingsButtonRect() { return menuButtonRect(getHeight() * 0.55f + 150f); }
-    private float[] settingsToggleRect() { return menuButtonRect(getHeight() * 0.40f); }
-    private float[] settingsBackRect()   { return menuButtonRect(getHeight() * 0.70f); }
+    // Main menu
+    private float[] startButtonRect()     { return menuButtonRect(getHeight() * 0.42f); }
+    private float[] settingsButtonRect()  { return menuButtonRect(getHeight() * 0.42f + 150f); }
+    private float[] statsButtonRect()     { return menuButtonRect(getHeight() * 0.42f + 300f); }
+    private float[] characterButtonRect() { return menuButtonRect(getHeight() * 0.42f + 450f); }
+    // Settings screen
+    private float[] settingsToggleRect()  { return menuButtonRect(getHeight() * 0.40f); }
+    private float[] settingsUpdateRect()  { return menuButtonRect(getHeight() * 0.55f); }
+    private float[] settingsBackRect()    { return menuButtonRect(getHeight() * 0.70f); }
+    // Stats screen
+    private float[] statsBackRect()       { return menuButtonRect(getHeight() * 0.82f); }
+    // Character screen: RESET sits inside the shop border, BACK sits below it
+    private float[] characterResetRect()  { return shopFooterRect(); }
+    private float[] characterBackRect()   { return menuButtonRect(getHeight() * 0.86f); }
+    // In-round pause menu
+    private float[] pauseResumeRect()     { return menuButtonRect(getHeight() * 0.40f); }
+    private float[] pauseSettingsRect()   { return menuButtonRect(getHeight() * 0.40f + 150f); }
+    private float[] pauseMainMenuRect()   { return menuButtonRect(getHeight() * 0.40f + 300f); }
+    // In-round MENU button, bottom-left corner
+    private float[] hudMenuRect()         { return new float[]{30f, getHeight() - 150f, 260f, getHeight() - 40f}; }
+    // In-round FIRE button, bottom-right corner (hold to shoot)
+    private float[] fireButtonRect()      { return new float[]{getWidth() - 260f, getHeight() - 150f, getWidth() - 30f, getHeight() - 40f}; }
+
+    // FIRE button input:
+    //  - hold: shoot while a finger is on the button
+    //  - press, hold, then swipe up: auto-fire turns on and keeps firing after release
+    //  - tap while auto-fire is on: turns auto-fire off
+    private void updateFireButton(MotionEvent event) {
+        // The FIRE button only works during a round
+        if (showMenu || showUpgradeScreen || paused) {
+            firePointerId = -1;
+            fireSwiped = false;
+            autoFire = false;
+            firePressed = false;
+            return;
+        }
+
+        int action = event.getActionMasked();
+        int idx = event.getActionIndex();
+        float swipeThreshold = 60f * getResources().getDisplayMetrics().density;
+
+        switch (action) {
+            case MotionEvent.ACTION_DOWN:
+            case MotionEvent.ACTION_POINTER_DOWN:
+                if (firePointerId == -1 && inside(fireButtonRect(), event.getX(idx), event.getY(idx))) {
+                    firePointerId = event.getPointerId(idx);
+                    fireStartY = event.getY(idx);
+                    fireSwiped = false;
+                }
+                break;
+            case MotionEvent.ACTION_MOVE:
+                if (firePointerId != -1 && !fireSwiped) {
+                    int i = event.findPointerIndex(firePointerId);
+                    if (i >= 0 && fireStartY - event.getY(i) > swipeThreshold) {
+                        fireSwiped = true;
+                        autoFire = true;
+                    }
+                }
+                break;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_POINTER_UP:
+                if (firePointerId != -1 && event.getPointerId(idx) == firePointerId) {
+                    // A plain tap (no swipe) switches auto-fire off
+                    if (!fireSwiped && autoFire) autoFire = false;
+                    firePointerId = -1;
+                }
+                break;
+            case MotionEvent.ACTION_CANCEL:
+                firePointerId = -1;
+                break;
+        }
+        firePressed = firePointerId != -1 || autoFire;
+    }
 
     private static boolean inside(float[] r, float x, float y) {
         return x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3];
@@ -240,6 +514,43 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             restartRun();
         } else if (inside(settingsButtonRect(), x, y)) {
             showSettings = true;
+        } else if (inside(statsButtonRect(), x, y)) {
+            showStats = true;
+        } else if (inside(characterButtonRect(), x, y)) {
+            showCharacter = true;
+            resetArmed = false;
+            listScroll = 0f;
+        }
+    }
+
+    private void handleStatsClick(float x, float y) {
+        if (inside(statsBackRect(), x, y)) {
+            showStats = false;
+        }
+    }
+
+    private void handleCharacterClick(float x, float y) {
+        if (inside(characterBackRect(), x, y)) {
+            showCharacter = false;
+            resetArmed = false;
+            return;
+        }
+        if (inside(characterResetRect(), x, y)) {
+            if (resetArmed) {
+                resetStats();
+                resetArmed = false;
+            } else {
+                resetArmed = true;   // needs a second tap so it can't be hit by accident
+            }
+            return;
+        }
+        resetArmed = false;
+    }
+
+    private void handleDeathShopClick(float x, float y) {
+        if (inside(shopFooterRect(), x, y)) {
+            showUpgradeScreen = false;
+            restartRun();
         }
     }
 
@@ -247,8 +558,76 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         if (inside(settingsToggleRect(), x, y)) {
             vibrationEnabled = !vibrationEnabled;
             saveUpgrades();
+        } else if (inside(settingsUpdateRect(), x, y)) {
+            if (!updater.isBusy()) {
+                updater.start(status -> updateStatus = status);
+            }
         } else if (inside(settingsBackRect(), x, y)) {
+            // Back returns to whichever menu opened settings: main menu, or still paused
             showSettings = false;
+        }
+    }
+
+    private void handleHudClick(float x, float y) {
+        if (inside(hudMenuRect(), x, y)) {
+            paused = true;
+        }
+    }
+
+    private void handlePauseClick(float x, float y) {
+        if (inside(pauseResumeRect(), x, y)) {
+            paused = false;
+        } else if (inside(pauseSettingsRect(), x, y)) {
+            showSettings = true;
+        } else if (inside(pauseMainMenuRect(), x, y)) {
+            endRound();
+            paused = false;
+            isGameOver = false;
+            showUpgradeScreen = false;
+            showSettings = false;
+            showStats = false;
+            showCharacter = false;
+            showMenu = true;
+        }
+    }
+
+    // True if the touch lands on a button on the current screen (used for click feedback)
+    private boolean tappedButton(float x, float y) {
+        if (showMenu) {
+            if (showSettings) {
+                return inside(settingsToggleRect(), x, y) || inside(settingsUpdateRect(), x, y)
+                        || inside(settingsBackRect(), x, y);
+            }
+            if (showStats) {
+                return inside(statsBackRect(), x, y);
+            }
+            if (showCharacter) {
+                return inside(characterBackRect(), x, y) || inside(characterResetRect(), x, y);
+            }
+            return inside(startButtonRect(), x, y) || inside(settingsButtonRect(), x, y)
+                    || inside(statsButtonRect(), x, y) || inside(characterButtonRect(), x, y);
+        }
+        if (showUpgradeScreen) {
+            return inside(shopFooterRect(), x, y);
+        }
+        if (paused) {
+            if (showSettings) {
+                return inside(settingsToggleRect(), x, y) || inside(settingsUpdateRect(), x, y)
+                        || inside(settingsBackRect(), x, y);
+            }
+            return inside(pauseResumeRect(), x, y) || inside(pauseSettingsRect(), x, y)
+                    || inside(pauseMainMenuRect(), x, y);
+        }
+        return inside(hudMenuRect(), x, y);
+    }
+
+    // Short tap feedback when a button is pressed (respects the vibration setting)
+    private void buttonClickVibe() {
+        if (!vibrationEnabled || vibrator == null || !vibrator.hasVibrator()) return;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            vibrator.vibrate(VibrationEffect.createOneShot(12L, 40));
+        } else {
+            vibrator.vibrate(12L);
         }
     }
 
@@ -264,57 +643,155 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         }
     }
 
-    private void handleUpgradeClick(float x, float y) {
-        float startY = getHeight() * 0.15f;
-        float buttonHeight = 72f;
-        float gap = 8f;
+    // ===== Upgrade shop =====
 
-        if (y >= startY && y <= startY + buttonHeight) {
-            tryUpgrade(healthLevel, upgradeCost(healthLevel), 0);
-        } else if (y >= startY + 1 * (buttonHeight + gap) && y <= startY + 2 * (buttonHeight + gap)) {
-            tryUpgrade(shieldLevel, upgradeCost(shieldLevel), 1);
-        } else if (y >= startY + 2 * (buttonHeight + gap) && y <= startY + 3 * (buttonHeight + gap)) {
-            tryUpgrade(attackLevel, upgradeCost(attackLevel), 2);
-        } else if (y >= startY + 3 * (buttonHeight + gap) && y <= startY + 4 * (buttonHeight + gap)) {
-            tryUpgrade(attackSpeedLevel, upgradeCost(attackSpeedLevel), 3);
-        } else if (y >= startY + 4 * (buttonHeight + gap) && y <= startY + 5 * (buttonHeight + gap)) {
-            tryUpgrade(projectileSpeedLevel, upgradeCost(projectileSpeedLevel), 4);
-        } else if (y >= startY + 5 * (buttonHeight + gap) && y <= startY + 6 * (buttonHeight + gap)) {
-            tryUpgrade(shieldRegenLevel, upgradeCost(shieldRegenLevel), 5);
-        } else if (y >= startY + 6 * (buttonHeight + gap) && y <= startY + 7 * (buttonHeight + gap)) {
-            tryUpgrade(shieldRegenDelayLevel, upgradeCost(shieldRegenDelayLevel), 6);
-        } else if (y > getHeight() * 0.85f) {
-            showUpgradeScreen = false;
-            restartRun();
+    // The shop border: a rounded panel from the top of the screen down to the bottom button.
+    // The character screen stops above BACK; the death shop runs to the bottom of the screen.
+    private float[] shopPanelRect() {
+        float bottom = showMenu ? getHeight() * 0.84f : getHeight() - 24f;
+        return new float[]{SHOP_MARGIN, 24f, getWidth() - SHOP_MARGIN, bottom};
+    }
+
+    // Bottom button inside the border (RESET STATS or START NEXT RUN)
+    private float[] shopFooterRect() {
+        float[] p = shopPanelRect();
+        return new float[]{p[0] + 30f, p[3] - 150f, p[2] - 30f, p[3] - 30f};
+    }
+
+    // Scrollable area for the upgrade rows, between the header and the footer
+    private float[] listViewportRect() {
+        float[] p = shopPanelRect();
+        return new float[]{p[0] + 10f, p[1] + SHOP_HEADER_H, p[2] - 10f, p[3] - SHOP_FOOTER_H};
+    }
+
+    private float maxListScroll() {
+        float[] v = listViewportRect();
+        float content = UPGRADE_ROWS * (ROW_HEIGHT + ROW_GAP) - ROW_GAP;
+        return Math.max(0f, content - (v[3] - v[1]));
+    }
+
+    private float upgradeRowTop(int row) {
+        return listViewportRect()[1] + row * (ROW_HEIGHT + ROW_GAP) - listScroll;
+    }
+
+    // Returns the upgrade row under y (inside the visible list), or -1
+    private int upgradeRowAt(float y) {
+        float[] v = listViewportRect();
+        if (y < v[1] || y > v[3]) return -1;
+        for (int row = 0; row < UPGRADE_ROWS; row++) {
+            float top = upgradeRowTop(row);
+            if (y >= top && y <= top + ROW_HEIGHT) return row;
+        }
+        return -1;
+    }
+
+    // True while the upgrade list is the visible screen (character screen or death shop)
+    private boolean listScreenActive() {
+        return showMenu ? (showCharacter && !showSettings && !showStats) : showUpgradeScreen;
+    }
+
+    // Greed costs GREED_COST_MULTIPLIER times the normal price for the same level
+    private int rowCost(int row, int level) {
+        int base = upgradeCost(level);
+        return row == GREED_ROW ? base * GREED_COST_MULTIPLIER : base;
+    }
+
+    private int rowLevel(int row) {
+        switch (row) {
+            case 0: return healthLevel;
+            case 1: return shieldLevel;
+            case 2: return attackLevel;
+            case 3: return attackSpeedLevel;
+            case 4: return projectileSpeedLevel;
+            case 5: return shieldRegenLevel;
+            case 6: return shieldRegenDelayLevel;
+            case 7: return healthRegenLevel;
+            case 8: return movementSpeedLevel;
+            case 9: return greedLevel;
+            default: return 0;
         }
     }
 
-    private void tryUpgrade(int level, int cost, int type) {
-        if (codeBits >= cost && level < 10) {
-            codeBits -= cost;
-            switch (type) {
-                case 0: healthLevel++; break;
-                case 1: shieldLevel++; break;
-                case 2: attackLevel++; break;
-                case 3: attackSpeedLevel++; break;
-                case 4: projectileSpeedLevel++; break;
-                case 5: shieldRegenLevel++; break;
-                case 6: shieldRegenDelayLevel++; break;
+    private void rowLevelUp(int row) {
+        switch (row) {
+            case 0: healthLevel++; break;
+            case 1: shieldLevel++; break;
+            case 2: attackLevel++; break;
+            case 3: attackSpeedLevel++; break;
+            case 4: projectileSpeedLevel++; break;
+            case 5: shieldRegenLevel++; break;
+            case 6: shieldRegenDelayLevel++; break;
+            case 7: healthRegenLevel++; break;
+            case 8: movementSpeedLevel++; break;
+            case 9: greedLevel++; break;
+        }
+    }
+
+    private void buyUpgrade(int row) {
+        if (row == MULTIPLIER_ROW) {
+            if (!multiplierUnlocked && codeBits >= MULTIPLIER_UNLOCK_COST) {
+                codeBits -= MULTIPLIER_UNLOCK_COST;
+                codeBitsSpent += MULTIPLIER_UNLOCK_COST;
+                multiplierUnlocked = true;
+                saveUpgrades();
             }
+            return;
+        }
+        int level = rowLevel(row);
+        int cost = rowCost(row, level);
+        if (level < 10 && codeBits >= cost) {
+            codeBits -= cost;
+            codeBitsSpent += cost;
+            rowLevelUp(row);
             applyUpgrades();
             saveUpgrades();
         }
     }
 
+    // Reset from the character screen: character stats (upgrade levels and the multiplier unlock)
+    // go back to zero, and every Code Bit spent on upgrades is refunded. The HIGHSCORE section
+    // (highscore, longest round, total time, kill counts) is never touched.
+    private void resetStats() {
+        codeBits += codeBitsSpent;
+        codeBitsSpent = 0;
+
+        healthLevel = 0;
+        shieldLevel = 0;
+        attackLevel = 0;
+        attackSpeedLevel = 0;
+        projectileSpeedLevel = 0;
+        shieldRegenLevel = 0;
+        shieldRegenDelayLevel = 0;
+        healthRegenLevel = 0;
+        movementSpeedLevel = 0;
+        greedLevel = 0;
+        multiplierUnlocked = false;
+
+
+        applyUpgrades();
+        saveUpgrades();
+    }
+
     private void restartRun() {
         isGameOver = false;
+        paused = false;
+        roundActive = true;
         gameTime = 0f;
+        playerX = homeX();
+        playerY = homeY();
         currentHealth = maxHealth;
         currentShield = maxShield;
         enemies.clear();
         projectiles.clear();
-        lastAttackTime = System.currentTimeMillis();
-        lastDamageTime = 0L;
+        lastAttackGameTime = 0f;
+        lastDamageGameTime = 0f;
+
+        roundKills = 0;
+        roundMiniBossKills = 0;
+        roundBossKills = 0;
+        mainBossSpawnCount = 0;
+        damageMultiplier = 1f;
+        noDamageTime = 0f;
 
         // Reset boss timers
         nextMiniBossTime = 30f;
@@ -324,15 +801,50 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         bossAlive = false;
     }
 
+    // Records a round's time, longest round, and highscore. Runs once per round, when it
+    // ends by death or by leaving to the main menu.
+    private void endRound() {
+        if (!roundActive) return;
+        roundActive = false;
+        totalRoundTime += gameTime;
+        if (gameTime > longestRound) longestRound = gameTime;
+        if (roundKills > highscore) highscore = roundKills;
+        saveUpgrades();
+    }
+
+    // Main target: the enemy with the highest threat score
+    private Enemy pickTarget() {
+        Enemy best = null;
+        float bestThreat = -1f;
+        for (Enemy e : enemies) {
+            float threat = threatScore(e);
+            if (threat > bestThreat) {
+                bestThreat = threat;
+                best = e;
+            }
+        }
+        return best;
+    }
+
+    // Threat rises the closer an enemy is to the character and the lower its health is.
+    // Internal only: never drawn on screen.
+    private float threatScore(Enemy e) {
+        float dx = e.x - playerX;
+        float dy = e.y - playerY;
+        float dist = (float) Math.sqrt(dx * dx + dy * dy);
+        float proximity = 1f / (dist + 1f);
+        float lowHealth = e.maxHealth / Math.max(e.health, 1f);
+        return proximity * lowHealth;
+    }
+
     public void update(float deltaTime) {
-        if (showMenu || isGameOver || showUpgradeScreen) return;
+        if (showMenu || isGameOver || showUpgradeScreen || paused) return;
 
         gameTime += deltaTime;
+        long now = System.currentTimeMillis(); // only used for vibration throttling
 
         // ===== Shield Regeneration (with delay) =====
-        long now = System.currentTimeMillis();
-        float timeSinceDamage = (now - lastDamageTime) / 1000f;
-
+        float timeSinceDamage = gameTime - lastDamageGameTime;
         if (currentShield < maxShield && timeSinceDamage >= shieldRegenDelay) {
             currentShield += shieldRegen * deltaTime;
             if (currentShield > maxShield) {
@@ -340,12 +852,30 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             }
         }
 
+        // ===== Health Regeneration =====
+        if (healthRegen > 0f && currentHealth < maxHealth) {
+            currentHealth = Math.min(maxHealth, currentHealth + healthRegen * deltaTime);
+        }
+
+        // ===== Damage-free bonus: +1 multiplier per full minute without health damage =====
+        if (multiplierUnlocked) {
+            noDamageTime += deltaTime;
+            if (noDamageTime >= NO_DAMAGE_WINDOW) {
+                damageMultiplier += MULTI_NO_DAMAGE_STEP;
+                noDamageTime -= NO_DAMAGE_WINDOW;
+            }
+        }
+
+        // ===== Player stays at the centre; movement speed only sets how fast it turns =====
+        playerX = homeX();
+        playerY = homeY();
+
         // ===== Boss / Mini-Boss spawning =====
         handleBossSpawns();
 
         // Difficulty scaling for normal enemies
         float spawnRate = 1.2f + gameTime * 0.08f;
-        float enemySpeed = 80f + gameTime * 6f;
+        float enemySpeed = 50f + gameTime * 6f;
         float enemyHealth = 20f + gameTime * 3.5f;
 
         if (random.nextFloat() < spawnRate * deltaTime) {
@@ -374,7 +904,6 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                     currentShield -= absorbed;
                     damage -= absorbed;
                 }
-                currentHealth -= damage;
                 enemyIt.remove();
 
                 // Track if mini-boss / boss was removed by contact
@@ -385,13 +914,22 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                     bossAlive = false;
                 }
 
-                lastDamageTime = System.currentTimeMillis();
+                lastDamageGameTime = gameTime;
+
+                // Only actual health damage resets the multiplier and the damage-free timer
+                if (damage > 0f) {
+                    currentHealth -= damage;
+                    damageMultiplier = 1f;
+                    noDamageTime = 0f;
+                }
 
                 if (currentHealth <= 0) {
                     currentHealth = 0f;
                     isGameOver = true;
                     showUpgradeScreen = true;
-                    saveUpgrades();
+                    listScroll = 0f;
+                    endRound();
+                    return;
                 }
             } else {
                 e.x += (dx / dist) * e.speed * deltaTime;
@@ -399,62 +937,67 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             }
         }
 
-        // Auto attack
-        long attackInterval = (long) (1000f / attackSpeed);
-        if (now - lastAttackTime >= attackInterval && !enemies.isEmpty()) {
-            Enemy nearest = null;
-            float minDistSq = Float.MAX_VALUE;
+        // Aim: the aim angle turns smoothly toward the current target. The turn rate is tied to
+        // movement speed (movementSpeed / playerRadius rad/s), so aiming and sliding scale together.
+        Enemy aimAt = pickTarget();
+        if (aimAt != null) {
+            float adx = aimAt.x - playerX;
+            float ady = aimAt.y - playerY;
+            if (adx != 0f || ady != 0f) {
+                float targetAngle = (float) Math.atan2(ady, adx);
+                float diff = targetAngle - aimAngle;
+                while (diff > Math.PI) diff -= 2f * Math.PI;
+                while (diff < -Math.PI) diff += 2f * Math.PI;
 
-            for (Enemy e : enemies) {
-                float dx = e.x - playerX;
-                float dy = e.y - playerY;
-                float distSq = dx * dx + dy * dy;
-                if (distSq < minDistSq) {
-                    minDistSq = distSq;
-                    nearest = e;
+                float maxTurn = (movementSpeed / playerRadius) * deltaTime;
+                if (Math.abs(diff) <= maxTurn) {
+                    aimAngle = targetAngle;
+                } else {
+                    aimAngle += Math.signum(diff) * maxTurn;
                 }
+                aimDirX = (float) Math.cos(aimAngle);
+                aimDirY = (float) Math.sin(aimAngle);
             }
+        }
 
-            if (nearest != null) {
-                float dx = nearest.x - playerX;
-                float dy = nearest.y - playerY;
-                float len = (float) Math.sqrt(dx * dx + dy * dy);
-
-                float speed = projectileSpeed;
-                projectiles.add(new Projectile(
-                        playerX, playerY,
-                        (dx / len) * speed,
-                        (dy / len) * speed
-                ));
-                lastAttackTime = now;
-                vibrateOnShot(now);
-            }
+        // Shooting: whenever FIRE is held or auto-fire is on, along the facing direction
+        float attackInterval = 1f / attackSpeed;
+        if (firePressed && gameTime - lastAttackGameTime >= attackInterval) {
+            float speed = projectileSpeed;
+            projectiles.add(new Projectile(
+                    playerX, playerY,
+                    aimDirX * speed,
+                    aimDirY * speed,
+                    aimAt
+            ));
+            lastAttackGameTime = gameTime;
+            vibrateOnShot(now);
         }
 
         // Projectiles
         Iterator<Projectile> projIt = projectiles.iterator();
         while (projIt.hasNext()) {
             Projectile p = projIt.next();
+            float startX = p.x;
+            float startY = p.y;
             p.x += p.vx * deltaTime;
             p.y += p.vy * deltaTime;
 
-            if (p.x < -50 || p.x > getWidth() + 50 || p.y < -50 || p.y > getHeight() + 50) {
-                projIt.remove();
-                continue;
-            }
-
+            // Sweep the whole step instead of only testing the end point. At high projectile
+            // speeds a point test lets shots tunnel through enemies, which looks like a miss.
+            // If several enemies are crossed in one step, the first one along the path is hit.
             Enemy hit = null;
+            float bestT = Float.MAX_VALUE;
             for (Enemy e : enemies) {
-                float dx = e.x - p.x;
-                float dy = e.y - p.y;
-                if (dx * dx + dy * dy < (e.radius + 12f) * (e.radius + 12f)) {
+                float t = segmentHitT(startX, startY, p.x, p.y, e.x, e.y, e.radius + PROJECTILE_RADIUS);
+                if (t >= 0f && t < bestT) {
+                    bestT = t;
                     hit = e;
-                    break;
                 }
             }
 
             if (hit != null) {
-                hit.health -= attackDamage;
+                hit.health -= attackDamage * damageMultiplier;
                 projIt.remove();
                 if (hit.health <= 0) {
                     // Successfully killed
@@ -465,10 +1008,48 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                         bossAlive = false;
                     }
                     enemies.remove(hit);
-                    codeBits += hit.reward;
+                    codeBits += Math.round(hit.reward * greedMultiplier);
+
+                    // Kill tracking
+                    roundKills++;
+                    killsByType[hit.type]++;
+                    if (hit.type == Enemy.TYPE_MINI_BOSS) {
+                        roundMiniBossKills++;
+                    } else if (hit.type == Enemy.TYPE_BOSS) {
+                        roundBossKills++;
+                    }
+
+                    // Multiplier gains (only once unlocked): +0.0001 per kill, plus bonus for mini-boss / boss
+                    if (multiplierUnlocked) {
+                        damageMultiplier += MULTI_PER_KILL;
+                        if (hit.type == Enemy.TYPE_MINI_BOSS) {
+                            damageMultiplier += MULTI_MINI_BOSS_KILL;
+                        } else if (hit.type == Enemy.TYPE_BOSS) {
+                            damageMultiplier += MULTI_BOSS_KILL;
+                        }
+                    }
                 }
+            } else if (p.x < -50 || p.x > getWidth() + 50 || p.y < -50 || p.y > getHeight() + 50) {
+                projIt.remove();
             }
         }
+    }
+
+    // Returns the fraction t in [0,1] of segment A->B where it first enters a circle
+    // centred at C with radius r, or -1 if it never does.
+    private static float segmentHitT(float ax, float ay, float bx, float by,
+                                     float cx, float cy, float r) {
+        float dx = bx - ax, dy = by - ay;
+        float fx = ax - cx, fy = ay - cy;
+        float c = fx * fx + fy * fy - r * r;
+        if (c <= 0f) return 0f;                 // already inside at the start of the step
+        float a = dx * dx + dy * dy;
+        if (a <= 0f) return -1f;                // no movement this step
+        float b = 2f * (fx * dx + fy * dy);
+        float disc = b * b - 4f * a * c;
+        if (disc < 0f) return -1f;              // path misses the circle
+        float t = (-b - (float) Math.sqrt(disc)) / (2f * a);
+        return (t >= 0f && t <= 1f) ? t : -1f;
     }
 
     private void handleBossSpawns() {
@@ -495,56 +1076,100 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     }
 
     private void spawnNormalEnemy(float speed, float health) {
+        float m = enemyMultiplier();
         float[] pos = randomEdgePosition();
-        float damage = 8f + gameTime * 0.4f;
-        int reward = 3 + (int) (gameTime / 15);
-        enemies.add(new Enemy(pos[0], pos[1], 28f, speed, health, health, damage, reward, Enemy.TYPE_NORMAL));
+        float damage = (8f + gameTime * 0.4f) * m;
+        int reward = Math.round((3 + (int) (gameTime / 15)) * m);
+        enemies.add(new Enemy(pos[0], pos[1], 28f, speed * m, health * m, health * m, damage, reward, Enemy.TYPE_NORMAL));
     }
 
     // Large and slow: 3x health, half speed, half contact damage, double reward
     private void spawnTankEnemy(float speed, float health) {
+        float m = enemyMultiplier();
         float[] pos = randomEdgePosition();
-        float damage = (8f + gameTime * 0.4f) * 0.5f;
-        int reward = 2 * (3 + (int) (gameTime / 15));
-        float hp = health * 3f;
-        enemies.add(new Enemy(pos[0], pos[1], 44f, speed * 0.5f, hp, hp, damage, reward, Enemy.TYPE_TANK));
+        float damage = (8f + gameTime * 0.4f) * 0.5f * m;
+        int reward = Math.round(2 * (3 + (int) (gameTime / 15)) * m);
+        float hp = health * 3f * m;
+        enemies.add(new Enemy(pos[0], pos[1], 44f, speed * 0.5f * m, hp, hp, damage, reward, Enemy.TYPE_TANK));
     }
 
     // Small and fast: half health, 1.9x speed, double contact damage
     private void spawnRunnerEnemy(float speed, float health) {
+        float m = enemyMultiplier();
         float[] pos = randomEdgePosition();
-        float damage = (8f + gameTime * 0.4f) * 2f;
-        int reward = 3 + (int) (gameTime / 15);
-        float hp = health * 0.5f;
-        enemies.add(new Enemy(pos[0], pos[1], 18f, speed * 1.9f, hp, hp, damage, reward, Enemy.TYPE_RUNNER));
+        float damage = (8f + gameTime * 0.4f) * 2f * m;
+        int reward = Math.round((3 + (int) (gameTime / 15)) * m);
+        float hp = health * 0.5f * m;
+        enemies.add(new Enemy(pos[0], pos[1], 18f, speed * 1.9f * m, hp, hp, damage, reward, Enemy.TYPE_RUNNER));
     }
 
     private void spawnMiniBoss() {
+        float m = enemyMultiplier();
         float[] pos = randomEdgePosition();
 
         // Stronger than normal enemies
-        float health = 120f + gameTime * 8f;
-        float speed = 70f + gameTime * 3f;
-        float damage = 18f + gameTime * 0.7f;
-        int reward = 25 + (int) (gameTime / 8);
+        float health = (120f + gameTime * 8f) * m;
+        float speed = (70f + gameTime * 3f) * m;
+        float damage = (18f + gameTime * 0.7f) * m;
+        int reward = Math.round((25 + (int) (gameTime / 8)) * m);
 
-        enemies.add(new Enemy(pos[0], pos[1], 42f, speed, health, health, damage, reward, Enemy.TYPE_MINI_BOSS));
+        Enemy mini = new Enemy(pos[0], pos[1], 42f, speed, health, health, damage, reward, Enemy.TYPE_MINI_BOSS);
+        mini.name = "Mini-Boss";
+        enemies.add(mini);
         miniBossAlive = true;
         lastMiniBossKilled = false; // must be killed to unlock boss
     }
 
     private void spawnBoss() {
+        float m = enemyMultiplier();
         float[] pos = randomEdgePosition();
 
         // Much stronger
-        float health = 350f + gameTime * 15f;
-        float speed = 55f + gameTime * 2.2f;
-        float damage = 30f + gameTime * 1.1f;
-        int reward = 80 + (int) (gameTime / 5);
+        float health = (350f + gameTime * 15f) * m;
+        float speed = (55f + gameTime * 2.2f) * m;
+        float damage = (30f + gameTime * 1.1f) * m;
+        int reward = Math.round((80 + (int) (gameTime / 5)) * m);
 
-        enemies.add(new Enemy(pos[0], pos[1], 58f, speed, health, health, damage, reward, Enemy.TYPE_BOSS));
+        Enemy boss = new Enemy(pos[0], pos[1], 58f, speed, health, health, damage, reward, Enemy.TYPE_BOSS);
+        boss.name = nextMainBossName();
+        enemies.add(boss);
         bossAlive = true;
         lastMiniBossKilled = false; // reset for next cycle
+    }
+
+    // Enemy strength/speed/reward multiplier: x1.0 plus 0.5 per main boss killed this round
+    private float enemyMultiplier() {
+        return 1f + ENEMY_MULT_PER_BOSS * roundBossKills;
+    }
+
+    // Names main bosses "Main Boss I", "Main Boss II", ... counting up each round.
+    // Mini-bosses keep a plain "Mini-Boss" name with their own separate schedule.
+    private String nextMainBossName() {
+        mainBossSpawnCount++;
+        return "Main Boss " + toRoman(mainBossSpawnCount);
+    }
+
+    // HUD line predicting the next boss event, e.g. "Next: Main Boss II in 12s"
+    private String nextSpawnLabel() {
+        boolean slotIsMain = nextBossTime <= nextMiniBossTime;
+        float due = slotIsMain ? nextBossTime : nextMiniBossTime;
+        boolean willBeMain = slotIsMain && lastMiniBossKilled && !bossAlive;
+        int secondsLeft = Math.max(0, (int) Math.ceil(due - gameTime));
+        String what = willBeMain ? "Main Boss " + toRoman(mainBossSpawnCount + 1) : "Mini-Boss";
+        return "Next: " + what + " in " + secondsLeft + "s";
+    }
+
+    private static String toRoman(int n) {
+        int[] values = {1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1};
+        String[] symbols = {"M", "CM", "D", "CD", "C", "XC", "L", "XL", "X", "IX", "V", "IV", "I"};
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < values.length; i++) {
+            while (n >= values[i]) {
+                n -= values[i];
+                sb.append(symbols[i]);
+            }
+        }
+        return sb.toString();
     }
 
     private float[] randomEdgePosition() {
@@ -572,6 +1197,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         if (showMenu) {
             if (showSettings) {
                 drawSettings(canvas);
+            } else if (showStats) {
+                drawStats(canvas);
+            } else if (showCharacter) {
+                drawCharacter(canvas);
             } else {
                 drawMenu(canvas);
             }
@@ -579,7 +1208,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         }
 
         if (showUpgradeScreen) {
-            drawUpgradeScreen(canvas);
+            drawDeathShop(canvas);
             return;
         }
 
@@ -588,6 +1217,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         if (currentShield > 0) {
             canvas.drawCircle(playerX, playerY, playerRadius + 12f, shieldPaint);
         }
+        drawAimTriangle(canvas);
 
         // Enemies
         for (Enemy e : enemies) {
@@ -612,18 +1242,32 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             canvas.drawRect(e.x - barWidth / 2, barY,
                     e.x - barWidth / 2 + barWidth * (e.health / e.maxHealth),
                     barY + 7, barFgPaint);
+
+            // Boss name above the health bar
+            if (!e.name.isEmpty()) {
+                smallText.setColor(Color.WHITE);
+                canvas.drawText(e.name, e.x - smallText.measureText(e.name) / 2f, barY - 10f, smallText);
+            }
         }
 
         // Projectiles
         for (Projectile p : projectiles) {
-            canvas.drawCircle(p.x, p.y, 10f, projectilePaint);
+            canvas.drawCircle(p.x, p.y, PROJECTILE_RADIUS, projectilePaint);
         }
 
         // UI
         canvas.drawText("HP: " + (int) currentHealth + " / " + (int) maxHealth, 40f, 55f, textPaint);
         canvas.drawText("Shield: " + (int) currentShield + " / " + (int) maxShield, 40f, 100f, textPaint);
         canvas.drawText("Code Bits: " + codeBits, 40f, 145f, textPaint);
+        canvas.drawText("Kills: " + roundKills, 40f, 190f, textPaint);
+        if (multiplierUnlocked) {
+            canvas.drawText(String.format("Dmg x%.4f", damageMultiplier), 40f, 235f, textPaint);
+        }
+        canvas.drawText("Mini-Bosses: " + roundMiniBossKills + "   Main Bosses: " + roundBossKills, 40f, 280f, textPaint);
+        canvas.drawText(String.format("Enemy x%.1f", enemyMultiplier()), 40f, 325f, textPaint);
+        drawFitted(canvas, nextSpawnLabel(), 40f, 370f, getWidth() - 80f, textPaint);
         canvas.drawText("Time: " + (int) gameTime + "s", getWidth() - 250f, 55f, textPaint);
+        canvas.drawText("Best: " + highscore, getWidth() - 250f, 190f, textPaint);
 
         // Boss status indicators
         if (miniBossAlive) {
@@ -632,91 +1276,331 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         }
         if (bossAlive) {
             smallText.setColor(Color.parseColor("#FFB74D"));
-            canvas.drawText("BOSS ALIVE", getWidth() - 230f, 135f, smallText);
+            canvas.drawText("MAIN BOSS ALIVE", getWidth() - 300f, 135f, smallText);
         }
         smallText.setColor(Color.WHITE);
 
-        if (isGameOver) {
-            textPaint.setTextSize(70f);
-            canvas.drawText("YOU DIED", getWidth() / 2f - 160f, getHeight() / 2f - 40f, textPaint);
-            textPaint.setTextSize(40f);
-            canvas.drawText("Tap to upgrade & continue", getWidth() / 2f - 230f, getHeight() / 2f + 40f, textPaint);
-            textPaint.setTextSize(42f);
+        // In-round MENU button
+        drawButton(canvas, hudMenuRect(), "MENU");
+
+        // FIRE button: highlighted while held
+        float[] fire = fireButtonRect();
+        canvas.drawRoundRect(fire[0], fire[1], fire[2], fire[3], 22f, 22f,
+                firePressed ? firePressedPaint : accentPaint);
+        textPaint.setTextSize(48f);
+        String fireLabel = autoFire ? "AUTO" : "FIRE";
+        canvas.drawText(fireLabel, (fire[0] + fire[2] - textPaint.measureText(fireLabel)) / 2f,
+                (fire[1] + fire[3]) / 2f + textPaint.getTextSize() / 3f, textPaint);
+        textPaint.setTextSize(42f);
+
+        if (paused) {
+            drawPauseOverlay(canvas);
         }
+    }
+
+    // White triangle just outside the character, pointing the way it is aiming
+    private void drawAimTriangle(Canvas canvas) {
+        float perpX = -aimDirY;
+        float perpY = aimDirX;
+        float baseDist = playerRadius + 18f;
+        float tipDist = playerRadius + 46f;
+        float baseX = playerX + aimDirX * baseDist;
+        float baseY = playerY + aimDirY * baseDist;
+
+        Path triangle = new Path();
+        triangle.moveTo(playerX + aimDirX * tipDist, playerY + aimDirY * tipDist);
+        triangle.lineTo(baseX + perpX * 14f, baseY + perpY * 14f);
+        triangle.lineTo(baseX - perpX * 14f, baseY - perpY * 14f);
+        triangle.close();
+        canvas.drawPath(triangle, aimPaint);
+    }
+
+    // Draws text, shrinking it if needed so it fits in maxWidth (prevents overlapping columns)
+    private void drawFitted(Canvas canvas, String text, float x, float y, float maxWidth, Paint paint) {
+        float original = paint.getTextSize();
+        float size = original;
+        while (size > 16f && paint.measureText(text) > maxWidth) {
+            size -= 1f;
+            paint.setTextSize(size);
+        }
+        canvas.drawText(text, x, y, paint);
+        paint.setTextSize(original);
     }
 
     private void drawCenteredText(Canvas canvas, String text, float y, Paint paint) {
         canvas.drawText(text, (getWidth() - paint.measureText(text)) / 2f, y, paint);
     }
 
-    private void drawMenu(Canvas canvas) {
+    private Paint titlePaint(float size) {
         Paint title = new Paint(Paint.ANTI_ALIAS_FLAG);
         title.setColor(Color.parseColor("#00B4D8"));
-        title.setTextSize(96f);
+        title.setTextSize(size);
         title.setTypeface(Typeface.DEFAULT_BOLD);
-        drawCenteredText(canvas, "CODE BITS", getHeight() * 0.35f, title);
+        return title;
+    }
+
+    private void drawMenu(Canvas canvas) {
+        drawCenteredText(canvas, "CODE BITS", getHeight() * 0.30f, titlePaint(96f));
 
         smallText.setTextSize(30f);
-        drawCenteredText(canvas, "Survive. Auto-attack. Upgrade.", getHeight() * 0.35f + 60f, smallText);
+        drawCenteredText(canvas, "Survive. Auto-attack. Upgrade.", getHeight() * 0.30f + 60f, smallText);
 
         drawButton(canvas, startButtonRect(), "START GAME");
         drawButton(canvas, settingsButtonRect(), "SETTINGS");
+        drawButton(canvas, statsButtonRect(), "STATS");
+        drawButton(canvas, characterButtonRect(), "CHARACTER");
     }
 
     private void drawButton(Canvas canvas, float[] r, String label) {
         canvas.drawRoundRect(r[0], r[1], r[2], r[3], 22f, 22f, accentPaint);
         textPaint.setTextSize(48f);
         float textY = (r[1] + r[3]) / 2f + textPaint.getTextSize() / 3f;
-        drawCenteredText(canvas, label, textY, textPaint);
+        // Centre on the button itself (the HUD MENU button is not screen-centred)
+        float textX = (r[0] + r[2] - textPaint.measureText(label)) / 2f;
+        canvas.drawText(label, textX, textY, textPaint);
         textPaint.setTextSize(42f);
+    }
+
+    private void drawPauseOverlay(Canvas canvas) {
+        canvas.drawRect(0, 0, getWidth(), getHeight(), dimPaint);
+        if (showSettings) {
+            drawSettings(canvas);
+            return;
+        }
+
+        drawCenteredText(canvas, "PAUSED", getHeight() * 0.28f, titlePaint(72f));
+
+        drawButton(canvas, pauseResumeRect(), "RESUME");
+        drawButton(canvas, pauseSettingsRect(), "SETTINGS");
+        drawButton(canvas, pauseMainMenuRect(), "MAIN MENU");
     }
 
     private void drawSettings(Canvas canvas) {
-        Paint title = new Paint(Paint.ANTI_ALIAS_FLAG);
-        title.setColor(Color.parseColor("#00B4D8"));
-        title.setTextSize(72f);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        drawCenteredText(canvas, "SETTINGS", getHeight() * 0.22f, title);
+        drawCenteredText(canvas, "SETTINGS", getHeight() * 0.22f, titlePaint(72f));
 
         drawButton(canvas, settingsToggleRect(), "VIBRATION: " + (vibrationEnabled ? "ON" : "OFF"));
+        drawButton(canvas, settingsUpdateRect(), updater.isBusy() ? "CHECKING..." : "UPDATE FROM GITHUB");
+        if (!updateStatus.isEmpty()) {
+            smallText.setTextSize(30f);
+            drawCenteredText(canvas, updateStatus, settingsUpdateRect()[3] + 50f, smallText);
+        }
         drawButton(canvas, settingsBackRect(), "BACK");
     }
 
-    private void drawUpgradeScreen(Canvas canvas) {
-        canvas.drawColor(Color.parseColor("#0D1B2A"));
+    private void drawStats(Canvas canvas) {
+        drawCenteredText(canvas, "STATS", getHeight() * 0.12f, titlePaint(72f));
 
-        textPaint.setTextSize(48f);
-        canvas.drawText("UPGRADE SHOP", getWidth() / 2f - 175f, 70f, textPaint);
-        textPaint.setTextSize(34f);
-        canvas.drawText("Code Bits: " + codeBits, getWidth() / 2f - 120f, 115f, textPaint);
+        // ----- HIGHSCORE section: scoring records and kill counts -----
+        int total = 0;
+        for (int k : killsByType) total += k;
+        String[] scoreLeft = {
+                "Highscore: " + highscore + " kills",
+                "Longest round: " + formatDuration(longestRound),
+                "Total time: " + formatDuration(totalRoundTime),
+                "Total kills: " + total,
+        };
+        String[] scoreRight = {
+                "Normal kills: " + killsByType[Enemy.TYPE_NORMAL],
+                "Tank kills: " + killsByType[Enemy.TYPE_TANK],
+                "Runner kills: " + killsByType[Enemy.TYPE_RUNNER],
+                "Mini-Boss kills: " + killsByType[Enemy.TYPE_MINI_BOSS],
+                "Main Boss kills: " + killsByType[Enemy.TYPE_BOSS],
+        };
 
-        float startY = getHeight() * 0.15f;
-        float buttonHeight = 72f;
-        float gap = 8f;
+        // ----- CHARACTER STATS section: upgradeable attributes only -----
+        String[] charLeft = {
+                "HP: " + (int) maxHealth,
+                "Shield: " + (int) maxShield,
+                "DMG: " + (int) attackDamage,
+                String.format("APS: %.1f", attackSpeed),
+                "Turn speed: " + Math.round(movementSpeed / playerRadius * 180f / Math.PI) + " deg/s",
+        };
+        String[] charRight = {
+                String.format("Shield regen: %.1f/s", shieldRegen),
+                String.format("Regen delay: %.2fs", shieldRegenDelay),
+                String.format("Health regen: %.2f/min", healthRegen * 60f),
+                "Projectile speed: " + (int) projectileSpeed,
+                "Dmg multiplier: " + (multiplierUnlocked ? "Unlocked" : "Locked"),
+                String.format("Greed: x%.2f Code Bits/kill", greedMultiplier),
+        };
 
-        drawUpgradeButton(canvas, startY + 0 * (buttonHeight + gap), "HEALTH", healthLevel, "HP: " + (int) maxHealth);
-        drawUpgradeButton(canvas, startY + 1 * (buttonHeight + gap), "SHIELD", shieldLevel, "Shield: " + (int) maxShield);
-        drawUpgradeButton(canvas, startY + 2 * (buttonHeight + gap), "ATTACK", attackLevel, "DMG: " + (int) attackDamage);
-        drawUpgradeButton(canvas, startY + 3 * (buttonHeight + gap), "ATTACK SPEED", attackSpeedLevel, String.format("APS: %.1f", attackSpeed));
-        drawUpgradeButton(canvas, startY + 4 * (buttonHeight + gap), "PROJECTILE SPEED", projectileSpeedLevel, "Speed: " + (int) projectileSpeed);
-        drawUpgradeButton(canvas, startY + 5 * (buttonHeight + gap), "SHIELD REGEN", shieldRegenLevel, String.format("Regen: %.1f/s", shieldRegen));
-        drawUpgradeButton(canvas, startY + 6 * (buttonHeight + gap), "REGEN DELAY", shieldRegenDelayLevel, String.format("Delay: %.2fs", shieldRegenDelay));
+        // Fit every stat on screen: one card per stat, scaled down only when the screen is short
+        float top = getHeight() * 0.18f;
+        float backTop = getHeight() * 0.82f;
+        int rows = Math.max(scoreLeft.length, scoreRight.length) + Math.max(charLeft.length, charRight.length);
+        float cardGap = 10f;
+        float cardH = Math.min(84f, Math.max(48f, (backTop - top - 2 * SECTION_HEADER_H - 20f) / rows - cardGap));
 
-        canvas.drawRoundRect(80f, getHeight() * 0.87f, getWidth() - 80f, getHeight() * 0.96f, 22f, 22f, accentPaint);
-        textPaint.setTextSize(42f);
-        canvas.drawText("START NEXT RUN", getWidth() / 2f - 165f, getHeight() * 0.925f, textPaint);
-        textPaint.setTextSize(42f);
+        float next = drawStatSection(canvas, "HIGHSCORE", scoreLeft, scoreRight, top, cardH, cardGap);
+        drawStatSection(canvas, "CHARACTER STATS", charLeft, charRight, next + 10f, cardH, cardGap);
+
+        drawButton(canvas, statsBackRect(), "BACK");
     }
 
-    private void drawUpgradeButton(Canvas canvas, float y, String title, int level, String currentValue) {
-        canvas.drawRoundRect(50f, y, getWidth() - 50f, y + 72f, 16f, 16f, buttonPaint);
-        canvas.drawText(title + "  Lv." + level + " / 10", 80f, y + 30f, smallText);
-        String costText = (level < 10) ? "Cost: " + upgradeCost(level) : "MAX";
-        canvas.drawText(currentValue + "   |   " + costText, 80f, y + 58f, smallText);
+    // One STATS section: a heading, then a two-column grid where every stat is its own button.
+    // Returns the y position just below the section.
+    private float drawStatSection(Canvas canvas, String title, String[] left, String[] right,
+                                  float top, float cardH, float gap) {
+        canvas.drawText(title, 80f, top + 36f, titlePaint(40f));
+
+        float margin = 50f;
+        float colGap = 16f;
+        float colW = (getWidth() - 2 * margin - colGap) / 2f;
+        int rows = Math.max(left.length, right.length);
+        float gridTop = top + SECTION_HEADER_H;
+        for (int i = 0; i < rows; i++) {
+            float y = gridTop + i * (cardH + gap);
+            if (i < left.length) drawStatCard(canvas, margin, y, margin + colW, y + cardH, left[i]);
+            if (i < right.length) {
+                float x = margin + colW + colGap;
+                drawStatCard(canvas, x, y, x + colW, y + cardH, right[i]);
+            }
+        }
+        return gridTop + rows * (cardH + gap);
+    }
+
+    private void drawStatCard(Canvas canvas, float left, float top, float right, float bottom, String text) {
+        canvas.drawRoundRect(left, top, right, bottom, 16f, 16f, buttonPaint);
+        statPaint.setColor(Color.WHITE);
+        statPaint.setTextSize(34f);
+        float baseline = (top + bottom) / 2f + 12f;
+        drawFitted(canvas, text, left + 20f, baseline, right - left - 40f, statPaint);
+    }
+
+    // Character screen from the main menu: stats + upgrade list, plus reset and back
+    private void drawCharacter(Canvas canvas) {
+        drawShopBorder(canvas);
+        float top = shopPanelRect()[1];
+        drawCenteredText(canvas, "CHARACTER", top + 70f, titlePaint(72f));
+        textPaint.setTextSize(34f);
+        drawCenteredText(canvas, "Code Bits: " + codeBits, top + 115f, textPaint);
+        textPaint.setTextSize(42f);
+
+        drawUpgradeList(canvas);
+
+        drawButton(canvas, shopFooterRect(), resetArmed ? "TAP AGAIN TO RESET" : "RESET STATS");
+        drawButton(canvas, characterBackRect(), "BACK");
+    }
+
+    // Death shop: shown after a round ends, with START NEXT RUN inside the bottom of the border
+    private void drawDeathShop(Canvas canvas) {
+        canvas.drawColor(Color.parseColor("#0D1B2A"));
+        drawShopBorder(canvas);
+        float top = shopPanelRect()[1];
+
+        textPaint.setTextSize(48f);
+        drawCenteredText(canvas, "UPGRADE SHOP", top + 70f, textPaint);
+        textPaint.setTextSize(34f);
+        drawCenteredText(canvas, "Code Bits: " + codeBits, top + 115f, textPaint);
+        smallText.setTextSize(28f);
+        drawCenteredText(canvas, "Last round kills: " + roundKills + "   Best: " + highscore, top + 160f, smallText);
+        textPaint.setTextSize(42f);
+
+        drawUpgradeList(canvas);
+
+        drawButton(canvas, shopFooterRect(), "START NEXT RUN");
+    }
+
+    private void drawShopBorder(Canvas canvas) {
+        float[] p = shopPanelRect();
+        canvas.drawRoundRect(p[0], p[1], p[2], p[3], 24f, 24f, shopPanelPaint);
+        canvas.drawRoundRect(p[0], p[1], p[2], p[3], 24f, 24f, shopBorderPaint);
+    }
+
+    private void drawUpgradeList(Canvas canvas) {
+        float[] v = listViewportRect();
+        canvas.save();
+        canvas.clipRect(v[0], v[1], v[2], v[3]);   // rows scrolled out of view are hidden
+        for (int row = 0; row < UPGRADE_ROWS; row++) {
+            float y = upgradeRowTop(row);
+            if (row == MULTIPLIER_ROW) {
+                String levelText = multiplierUnlocked ? "Unlocked" : "Locked";
+                String costText = multiplierUnlocked ? "OWNED" : "Cost: " + MULTIPLIER_UNLOCK_COST;
+                drawUpgradeButton(canvas, y, "DAMAGE MULTIPLIER", levelText,
+                        "+0.0001/kill  +0.001 mini  +0.01 boss  +1/min", costText);
+            } else {
+                int level = rowLevel(row);
+                String costText = (level < 10) ? "Cost: " + rowCost(row, level) : "MAX";
+                drawUpgradeButton(canvas, y, rowTitle(row), "Lv." + level + " / 10", rowValue(row), costText);
+            }
+        }
+        canvas.restore();
+
+        // Scroll indicator, only when the list is taller than the border allows
+        float maxScroll = maxListScroll();
+        if (maxScroll > 0f) {
+            float trackH = v[3] - v[1];
+            float contentH = UPGRADE_ROWS * (ROW_HEIGHT + ROW_GAP) - ROW_GAP;
+            float thumbH = trackH * trackH / contentH;
+            float thumbTop = v[1] + (trackH - thumbH) * (listScroll / maxScroll);
+            canvas.drawRoundRect(v[2] + 2f, thumbTop, v[2] + 7f, thumbTop + thumbH, 3f, 3f, accentPaint);
+        }
+    }
+
+    private String rowTitle(int row) {
+        switch (row) {
+            case 0: return "HEALTH";
+            case 1: return "SHIELD";
+            case 2: return "ATTACK";
+            case 3: return "ATTACK SPEED";
+            case 4: return "PROJECTILE SPEED";
+            case 5: return "SHIELD REGEN";
+            case 6: return "REGEN DELAY";
+            case 7: return "HEALTH REGEN";
+            case 8: return "MOVEMENT SPEED";
+            case 9: return "GREED";
+            default: return "";
+        }
+    }
+
+    private String rowValue(int row) {
+        switch (row) {
+            case 0: return "HP: " + (int) maxHealth;
+            case 1: return "Shield: " + (int) maxShield;
+            case 2: return "DMG: " + (int) attackDamage;
+            case 3: return String.format("APS: %.1f", attackSpeed);
+            case 4: return "Speed: " + (int) projectileSpeed;
+            case 5: return String.format("Regen: %.1f/s", shieldRegen);
+            case 6: return String.format("Delay: %.2fs", shieldRegenDelay);
+            case 7: return String.format("Regen: %.2f/min", healthRegen * 60f);
+            case 8: return "Turn: " + Math.round(movementSpeed / playerRadius * 180f / Math.PI) + " deg/s";
+            case 9: return String.format("Bits: x%.2f/kill", greedMultiplier);
+            default: return "";
+        }
+    }
+
+    // One shop row, split into fixed slots: name (top left), level (top right),
+    // current value (bottom left), cost (bottom right)
+    private void drawUpgradeButton(Canvas canvas, float y, String title, String levelText,
+                                   String valueText, String costText) {
+        canvas.drawRoundRect(50f, y, getWidth() - 50f, y + ROW_HEIGHT, 16f, 16f, buttonPaint);
+        smallText.setTextSize(28f);
+        float left = 80f;
+        float right = getWidth() - 80f;
+
+        canvas.drawText(title, left, y + 30f, smallText);
+        canvas.drawText(levelText, right - smallText.measureText(levelText), y + 30f, smallText);
+
+        float costW = smallText.measureText(costText);
+        drawFitted(canvas, valueText, left, y + 58f, right - left - costW - 30f, smallText);
+        canvas.drawText(costText, right - costW, y + 58f, smallText);
+    }
+
+    // Formats seconds as "1h 02m 03s" or "2m 05s"
+    private static String formatDuration(float seconds) {
+        int s = (int) seconds;
+        int h = s / 3600;
+        int m = (s % 3600) / 60;
+        int sec = s % 60;
+        if (h > 0) {
+            return String.format("%dh %02dm %02ds", h, m, sec);
+        }
+        return String.format("%dm %02ds", m, sec);
     }
 
     // ===== Inner classes =====
     public static class Enemy {
+        public String name = "";                  // bosses only, e.g. "Boss II"
         public static final int TYPE_NORMAL = 0;
         public static final int TYPE_MINI_BOSS = 1;
         public static final int TYPE_BOSS = 2;
@@ -749,12 +1633,14 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     public static class Projectile {
         public float x, y;
         public final float vx, vy;
+        public final Enemy target;   // enemy this shot was aimed at (used to avoid overkill)
 
-        public Projectile(float x, float y, float vx, float vy) {
+        public Projectile(float x, float y, float vx, float vy, Enemy target) {
             this.x = x;
             this.y = y;
             this.vx = vx;
             this.vy = vy;
+            this.target = target;
         }
     }
 }
