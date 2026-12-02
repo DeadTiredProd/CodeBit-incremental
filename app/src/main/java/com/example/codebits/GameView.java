@@ -191,19 +191,29 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     // Tutorial: shown once when the first round starts; SETTINGS > REPLAY TUTORIAL shows it again
     private static final String[] TUTORIAL_TITLES = {
-            "WELCOME", "YOUR CHARACTER", "FIRE", "CODE BITS", "BOSSES", "MENU & HELP"};
+            "WELCOME", "YOUR CHARACTER", "FIRE", "CODE BITS", "BOSSES",
+            "MINI-BOSS DROPS", "LEGENDARIES", "DAMAGE & CRIT", "RUNS & MENU"};
     private static final String[] TUTORIAL_BODY = {
-            "Code Bits is a survival game. Enemies walk in from the edges toward your character in the middle of the screen.\nSurvive as long as you can.",
-            "Your character stays in the middle and turns to face the nearest threat.\nEnemies that reach you hit your shield first, then your health. The shield refills after a few quiet seconds.",
-            "Hold FIRE to shoot. Let go to stop.\nHold FIRE, then swipe up to lock AUTO so it keeps shooting. Tap FIRE to turn AUTO off.",
-            "Enemies drop Code Bits when destroyed.\nWhen your character dies, spend them in the UPGRADE SHOP on Health, Shield, Attack and more. RESET STATS in CHARACTER refunds everything you spent.",
-            "Mini-Bosses appear every 30 seconds and Bosses every 60 seconds.\nDefeat a Mini-Boss to unlock the next Boss. Bosses are tougher and drop more Code Bits.\nBosses come in three kinds: Toxic throws poison clouds, Healer stays put and heals enemies near it, Colossus is huge and shielded and speeds up as it loses health.",
-            "Tap MENU at the bottom left to pause.\nYou can replay this tutorial any time from SETTINGS."
+            "Code Bits is a survival game. Enemies walk in from the edges toward your character in the middle. Survive as long as you can.",
+            "Your character stays in the middle and turns to face the biggest threat. Enemies hit your shield first, then your health. The shield refills after a few quiet seconds.",
+            "Hold FIRE to shoot and let go to stop. Hold, then swipe up to lock AUTO. Tap FIRE to unlock. Try it below:",
+            "Enemies drop Code Bits. Spend them in the upgrade shop after each death. Hold an upgrade to keep buying it. RESET in CHARACTER refunds everything.",
+            "Mini-Bosses come every 30 seconds. Kill one to unlock the next Boss, which comes every 60 seconds. Bosses are Toxic (poison), Healer (heals nearby enemies) or Colossus (shielded, faster as it loses health).",
+            "Each Mini-Boss kill gives a random stat boost for the run: Attack, Attack Speed, Projectile Speed, Max Health or Max Shield. Each stack adds +25%.",
+            "Each Boss kill gives a random Legendary for the run. Bounce: shots bounce off the edges. Pierce: shots pass through enemies. Splitter: extra streams fire around you. Pairs unlock synergies.",
+            "Kills and crits build the Dmg multiplier once it is unlocked in the shop. Taking damage resets it. Crit Chance and Crit Damage are upgrades in the shop too.",
+            "Tap MENU at the bottom left to pause. Leaving to the menu saves your run, and CONTINUE RUN picks it up. Only a death ends a run. Replay this tutorial from SETTINGS."
     };
-    private static final int TUTORIAL_FIRE_PAGE = 2;   // page that shows a sample FIRE button
+    private static final int TUTORIAL_FIRE_PAGE = 2;   // page with a working sample FIRE button
     private boolean tutorialSeen = false;               // saved; never show the first-round tutorial again
     private boolean tutorialActive = false;             // overlay is on screen and pauses the round
     private int tutorialPage = 0;
+    // State of the sample FIRE button on the tutorial's FIRE page (separate from the real button)
+    private int tutFirePointer = -1;
+    private float tutFireStartY = 0f;
+    private boolean tutFireSwiped = false;
+    private boolean tutAutoFire = false;
+    private boolean tutFirePressed = false;
 
     // Hold-to-buy in the shop: holding a row keeps buying it
     private static final long HOLD_DELAY_MS = 350L;    // hold this long before repeat-buying starts
@@ -500,6 +510,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     @Override
     public boolean onTouchEvent(MotionEvent event) {
         updateFireButton(event);
+        if (tutorialActive) updateTutorialFire(event);
         // Same lock as the game loop so touch handling can't modify lists mid-update
         synchronized (getHolder()) {
             switch (event.getActionMasked()) {
@@ -2001,6 +2012,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         firePointerId = -1;
         firePressed = false;
         autoFire = false;
+        tutFirePointer = -1;
+        tutFireSwiped = false;
+        tutAutoFire = false;
+        tutFirePressed = false;
         if (!replay) {
             // Saved now, not when it closes, so the tutorial never repeats even if the app is closed mid-way
             tutorialSeen = true;
@@ -2026,8 +2041,65 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         }
     }
 
+    // A fixed-height panel, centred on screen. Short pages no longer leave a large empty box.
     private float[] tutorialPanelRect() {
-        return new float[]{SHOP_MARGIN, getHeight() * 0.14f, getWidth() - SHOP_MARGIN, getHeight() * 0.86f};
+        float h = Math.min(580f, getHeight() * 0.9f);
+        float top = (getHeight() - h) / 2f;
+        return new float[]{SHOP_MARGIN, top, getWidth() - SHOP_MARGIN, top + h};
+    }
+
+    // Sample FIRE button position on the FIRE page. Drawing and touch use the same rectangle.
+    private float[] tutorialFireRect() {
+        float[] p = tutorialPanelRect();
+        float cx = (p[0] + p[2]) / 2f;
+        float top = p[1] + 300f;
+        return new float[]{cx - 130f, top, cx + 130f, top + 100f};
+    }
+
+    // Works like the real FIRE button: hold to fire, swipe up to lock AUTO, tap to unlock.
+    // Only active on the FIRE page; the real FIRE button stays off during the tutorial.
+    private void updateTutorialFire(MotionEvent event) {
+        if (tutorialPage != TUTORIAL_FIRE_PAGE) {
+            tutFirePointer = -1;
+            tutFireSwiped = false;
+            tutAutoFire = false;
+            tutFirePressed = false;
+            return;
+        }
+        int action = event.getActionMasked();
+        int idx = event.getActionIndex();
+        float swipeThreshold = 60f * getResources().getDisplayMetrics().density;
+        switch (action) {
+            case MotionEvent.ACTION_DOWN:
+            case MotionEvent.ACTION_POINTER_DOWN:
+                if (tutFirePointer == -1 && inside(tutorialFireRect(), event.getX(idx), event.getY(idx))) {
+                    tutFirePointer = event.getPointerId(idx);
+                    tutFireStartY = event.getY(idx);
+                    tutFireSwiped = false;
+                }
+                break;
+            case MotionEvent.ACTION_MOVE:
+                if (tutFirePointer != -1 && !tutFireSwiped) {
+                    int i = event.findPointerIndex(tutFirePointer);
+                    if (i >= 0 && tutFireStartY - event.getY(i) > swipeThreshold) {
+                        tutFireSwiped = true;
+                        tutAutoFire = true;
+                    }
+                }
+                break;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_POINTER_UP:
+                if (tutFirePointer != -1 && event.getPointerId(idx) == tutFirePointer) {
+                    // A plain tap while locked unlocks AUTO
+                    if (!tutFireSwiped && tutAutoFire) tutAutoFire = false;
+                    tutFirePointer = -1;
+                }
+                break;
+            case MotionEvent.ACTION_CANCEL:
+                tutFirePointer = -1;
+                break;
+        }
+        tutFirePressed = tutFirePointer != -1 || tutAutoFire;
     }
 
     private float[] tutorialSkipRect() {
@@ -2058,12 +2130,15 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         }
 
         if (tutorialPage == TUTORIAL_FIRE_PAGE) {
-            // A sample of the in-round FIRE button, drawn the same way
-            float cx = (p[0] + p[2]) / 2f;
-            float top = y + 30f;
-            canvas.drawRoundRect(cx - 130f, top, cx + 130f, top + 110f, 22f, 22f, accentPaint);
-            darkTextPaint.setTextSize(48f);
-            canvas.drawText("FIRE", cx - darkTextPaint.measureText("FIRE") / 2f, top + 72f, darkTextPaint);
+            // Working sample of the in-round FIRE button, styled the same way (amber idle, red held)
+            float[] fire = tutorialFireRect();
+            canvas.drawRoundRect(fire[0], fire[1], fire[2], fire[3], 22f, 22f,
+                    tutFirePressed ? firePressedPaint : accentPaint);
+            Paint label = tutFirePressed ? textPaint : darkTextPaint;
+            label.setTextSize(tutFirePressed ? 42f : 48f);
+            String text = tutAutoFire ? "AUTO" : "FIRE";
+            canvas.drawText(text, (fire[0] + fire[2] - label.measureText(text)) / 2f,
+                    (fire[1] + fire[3]) / 2f + label.getTextSize() / 3f, label);
         }
 
         smallText.setTextSize(30f);
