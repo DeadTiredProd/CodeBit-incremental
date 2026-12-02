@@ -66,8 +66,12 @@ Main Bosses come in three variants, cycling by number (I Toxic, II Healer, III C
 | Shield Regen        | 2.0 /s     | Shield points regenerated per second                |
 | Shield Regen Delay  | 3.0 s      | Time after taking damage before shield starts regen |
 | Greed               | 1.0x       | Multiplier on Code Bits earned per kill             |
+| Crit Chance         | 0%         | Chance each hit is a critical hit (+1% per level, max level 100) |
+| Crit Damage         | 2.0x       | Damage multiplier on a critical hit (+0.1x per level, max level 100) |
 
 - Greed costs 5× the normal upgrade price for the same level
+- Crit Chance and Crit Damage go up to level 100 and use a gentler cost curve
+- Each critical hit adds 0.0001 to the damage multiplier (once the multiplier is unlocked)
 - Most stats: higher level = higher value (×1.5 each level)
 - **Regen Delay**: higher level = *shorter* delay (÷1.5 each level)
 

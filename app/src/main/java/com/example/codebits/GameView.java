@@ -36,8 +36,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final float MULTI_PER_KILL = 0.0001f;
     private static final float MULTI_MINI_BOSS_KILL = 0.001f;
     private static final float MULTI_BOSS_KILL = 0.01f;
-    private static final float MULTI_NO_DAMAGE_STEP = 1f;
-    private static final float NO_DAMAGE_WINDOW = 60f;   // seconds without health damage per bonus
+    private static final float CRIT_MULTI_STEP = 0.0001f;    // combo gained per critical hit (once unlocked)
     private static final int MULTIPLIER_UNLOCK_COST = 1000000;
 
     // Number of enemy types tracked in stats (Normal, Tank, Runner, Mini-Boss, Boss)
@@ -47,8 +46,13 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final float ENEMY_MULT_PER_BOSS = 0.5f;
 
     // Upgrade shop rows
-    private static final int UPGRADE_ROWS = 11;
-    private static final int MULTIPLIER_ROW = 10;
+    private static final int UPGRADE_ROWS = 13;
+    private static final int MULTIPLIER_ROW = 12;
+    private static final int CRIT_CHANCE_ROW = 10;
+    private static final int CRIT_DAMAGE_ROW = 11;
+    private static final int CRIT_MAX_LEVEL = 100;
+    private static final float CRIT_DAMAGE_BASE = 2f;        // x2 damage on a crit at level 0
+    private static final float CRIT_DAMAGE_PER_LEVEL = 0.1f;
     private static final float ROW_HEIGHT = 72f;
     private static final float ROW_GAP = 8f;
     private static final int GREED_ROW = 9;
@@ -80,6 +84,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     public float shieldRegenDelay = 3.0f;
     public float healthRegen = 0f;          // per second (shown per minute in the shop)
     public float movementSpeed = BASE_MOVEMENT_SPEED;
+    public float critChance = 0f;           // 0..1; +1% per crit-chance level
+    public float critDamage = CRIT_DAMAGE_BASE;
     public float greedMultiplier = 1f;      // Code Bits earned per kill (x1.5 per level)
 
     public float currentHealth = maxHealth;
@@ -95,6 +101,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     public int shieldRegenDelayLevel = 0;
     public int healthRegenLevel = 0;
     public int movementSpeedLevel = 0;
+    public int critChanceLevel = 0;
+    public int critDamageLevel = 0;
     public int greedLevel = 0;
     public int codeBits = 0;
     private int codeBitsSpent = 0;          // lifetime spend on upgrades, refunded on reset
@@ -121,7 +129,6 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private int roundBossKills = 0;        // bosses killed this round
     private int mainBossSpawnCount = 0;    // main bosses spawned this round (drives roman numerals)
     private float damageMultiplier = 1f;
-    private float noDamageTime = 0f;       // seconds since last health damage
     private float lastDamageGameTime = 0f; // game time of last hit of any kind (shield regen delay)
     private float lastAttackGameTime = 0f;
     private float aimAngle = (float) -Math.PI / 2f;  // current aim direction in radians (starts pointing up)
@@ -332,6 +339,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         shieldRegenDelay    = (float) (3.0f  / Math.pow(1.5, shieldRegenDelayLevel));
         movementSpeed       = (float) (BASE_MOVEMENT_SPEED * Math.pow(1.5, movementSpeedLevel));
         greedMultiplier     = (float) Math.pow(1.5, greedLevel);
+        critChance          = critChanceLevel / 100f;
+        critDamage          = CRIT_DAMAGE_BASE + CRIT_DAMAGE_PER_LEVEL * critDamageLevel;
         // Starts at 0; first upgrade gives 1 HP/min, then ×1.5 per level like the other stats.
         // Stored per second for the update loop (÷60).
         healthRegen         = healthRegenLevel == 0 ? 0f : (float) (Math.pow(1.5, healthRegenLevel - 1) / 60.0);
@@ -352,6 +361,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         healthRegenLevel        = prefs.getInt("healthRegenLevel", 0);
         movementSpeedLevel      = prefs.getInt("movementSpeedLevel", 0);
         greedLevel              = prefs.getInt("greedLevel", 0);
+        critChanceLevel         = prefs.getInt("critChanceLevel", 0);
+        critDamageLevel         = prefs.getInt("critDamageLevel", 0);
         codeBits               = prefs.getInt("codeBits", 100); // new saves start with 100 Code Bits
         vibrationEnabled        = prefs.getBoolean("vibrationEnabled", true);
         multiplierUnlocked      = prefs.getBoolean("multiplierUnlocked", false);
@@ -375,6 +386,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 for (int i = 0; i < lvl; i++) codeBitsSpent += upgradeCost(i);
             }
             for (int i = 0; i < greedLevel; i++) codeBitsSpent += rowCost(GREED_ROW, i);
+            for (int i = 0; i < critChanceLevel; i++) codeBitsSpent += rowCost(CRIT_CHANCE_ROW, i);
+            for (int i = 0; i < critDamageLevel; i++) codeBitsSpent += rowCost(CRIT_DAMAGE_ROW, i);
             if (multiplierUnlocked) codeBitsSpent += MULTIPLIER_UNLOCK_COST;
         }
     }
@@ -392,6 +405,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 .putInt("healthRegenLevel", healthRegenLevel)
                 .putInt("movementSpeedLevel", movementSpeedLevel)
                 .putInt("greedLevel", greedLevel)
+                .putInt("critChanceLevel", critChanceLevel)
+                .putInt("critDamageLevel", critDamageLevel)
                 .putInt("codeBits", codeBits)
                 .putInt("codeBitsSpent", codeBitsSpent)
                 .putBoolean("multiplierUnlocked", multiplierUnlocked)
@@ -828,8 +843,17 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         return showMenu ? (showCharacter && !showSettings && !showStats) : showUpgradeScreen;
     }
 
+    // Highest level a row can reach: crit rows go to 100, everything else to 10
+    private int maxLevel(int row) {
+        return row == CRIT_CHANCE_ROW || row == CRIT_DAMAGE_ROW ? CRIT_MAX_LEVEL : 10;
+    }
+
     // Greed costs GREED_COST_MULTIPLIER times the normal price for the same level
     private int rowCost(int row, int level) {
+        if (row == CRIT_CHANCE_ROW || row == CRIT_DAMAGE_ROW) {
+            // Crit upgrades use a gentler curve so all 100 levels stay affordable (no integer overflow)
+            return (int) (25 * Math.pow(1.1, level));
+        }
         int base = upgradeCost(level);
         return row == GREED_ROW ? base * GREED_COST_MULTIPLIER : base;
     }
@@ -846,6 +870,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             case 7: return healthRegenLevel;
             case 8: return movementSpeedLevel;
             case 9: return greedLevel;
+            case 10: return critChanceLevel;
+            case 11: return critDamageLevel;
             default: return 0;
         }
     }
@@ -862,6 +888,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             case 7: healthRegenLevel++; break;
             case 8: movementSpeedLevel++; break;
             case 9: greedLevel++; break;
+            case 10: critChanceLevel++; break;
+            case 11: critDamageLevel++; break;
         }
     }
 
@@ -877,7 +905,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         }
         int level = rowLevel(row);
         int cost = rowCost(row, level);
-        if (level < 10 && codeBits >= cost) {
+        if (level < maxLevel(row) && codeBits >= cost) {
             codeBits -= cost;
             codeBitsSpent += cost;
             rowLevelUp(row);
@@ -903,6 +931,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         healthRegenLevel = 0;
         movementSpeedLevel = 0;
         greedLevel = 0;
+        critChanceLevel = 0;
+        critDamageLevel = 0;
         multiplierUnlocked = false;
 
 
@@ -929,7 +959,6 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         roundBossKills = 0;
         mainBossSpawnCount = 0;
         damageMultiplier = 1f;
-        noDamageTime = 0f;
 
         // Reset boss timers
         nextMiniBossTime = 30f;
@@ -1003,14 +1032,6 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             currentHealth = Math.min(maxHealth, currentHealth + healthRegen * deltaTime);
         }
 
-        // ===== Damage-free bonus: +1 multiplier per full minute without health damage =====
-        if (multiplierUnlocked) {
-            noDamageTime += deltaTime;
-            if (noDamageTime >= NO_DAMAGE_WINDOW) {
-                damageMultiplier += MULTI_NO_DAMAGE_STEP;
-                noDamageTime -= NO_DAMAGE_WINDOW;
-            }
-        }
 
         // ===== Player stays at the centre; movement speed only sets how fast it turns =====
         playerX = homeX();
@@ -1055,7 +1076,6 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             currentHealth -= poisonDps * tick;
             lastDamageGameTime = gameTime;
             damageMultiplier = 1f;
-            noDamageTime = 0f;
             if (currentHealth <= 0f) {
                 currentHealth = 0f;
                 isGameOver = true;
@@ -1093,11 +1113,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
                 lastDamageGameTime = gameTime;
 
-                // Only actual health damage resets the multiplier and the damage-free timer
+                // Only actual health damage resets the multiplier
                 if (damage > 0f) {
                     currentHealth -= damage;
                     damageMultiplier = 1f;
-                    noDamageTime = 0f;
                 }
 
                 if (currentHealth <= 0) {
@@ -1176,6 +1195,11 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             if (hit != null) {
                 // A shield pool (Colossus) takes the hit before health does
                 float hitDamage = attackDamage * damageMultiplier;
+                if (random.nextFloat() < critChance) {
+                    hitDamage *= critDamage;
+                    // Crits feed the combo, like kills do (only once the multiplier is unlocked)
+                    if (multiplierUnlocked) damageMultiplier += CRIT_MULTI_STEP;
+                }
                 if (hit.shield > 0f) {
                     float absorbed = Math.min(hit.shield, hitDamage);
                     hit.shield -= absorbed;
@@ -1852,6 +1876,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 "DMG: " + (int) attackDamage,
                 String.format("APS: %.1f", attackSpeed),
                 "Turn speed: " + Math.round(movementSpeed / playerRadius * 180f / Math.PI) + " deg/s",
+                String.format("Crit chance: %d%%", critChanceLevel),
+                String.format("Crit damage: x%.1f", critDamage),
         };
         String[] charRight = {
                 String.format("Shield regen: %.1f/s", shieldRegen),
@@ -1971,8 +1997,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                         "+0.0001/kill  +0.001 mini  +0.01 boss  +1/min", costText);
             } else {
                 int level = rowLevel(row);
-                String costText = (level < 10) ? "Cost: " + rowCost(row, level) : "MAX";
-                drawUpgradeButton(canvas, y, rowTitle(row), "Lv." + level + " / 10", rowValue(row), costText);
+                String costText = (level < maxLevel(row)) ? "Cost: " + rowCost(row, level) : "MAX";
+                drawUpgradeButton(canvas, y, rowTitle(row), "Lv." + level + " / " + maxLevel(row), rowValue(row), costText);
             }
         }
         canvas.restore();
@@ -2000,6 +2026,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             case 7: return "HEALTH REGEN";
             case 8: return "MOVEMENT SPEED";
             case 9: return "GREED";
+            case 10: return "CRIT CHANCE";
+            case 11: return "CRIT DAMAGE";
             default: return "";
         }
     }
@@ -2016,6 +2044,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             case 7: return String.format("Regen: %.2f/min", healthRegen * 60f);
             case 8: return "Turn: " + Math.round(movementSpeed / playerRadius * 180f / Math.PI) + " deg/s";
             case 9: return String.format("Bits: x%.2f/kill", greedMultiplier);
+            case 10: return String.format("Crit: %d%%", critChanceLevel);
+            case 11: return String.format("Dmg: x%.1f", critDamage);
             default: return "";
         }
     }
