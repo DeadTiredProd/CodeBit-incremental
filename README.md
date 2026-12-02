@@ -47,13 +47,15 @@ is already newer than the latest release, it reports "Already up to date".
 | Mini Boss  | Every 30s    | Purple, larger | Must be killed to allow a real Boss        |
 | Boss       | Every 60s    | Orange, big    | Only spawns if previous Mini Boss was killed. Otherwise another Mini Boss spawns |
 
-Main Bosses come in three variants, cycling by number (I Toxic, II Healer, III Colossus, IV Toxic, ...):
+Main Bosses come in three variants, cycling by number (I Toxic, II Healer, III Colossus, IV Toxic, ...).
+All Main Bosses are buffed: +50% health and contact damage, and their poison and heal are 50% stronger.
+The numbers in the table below include the buff.
 
 | Variant  | Behaviour                                                                                   |
 |----------|---------------------------------------------------------------------------------------------|
-| Toxic    | Every 6s throws a poison cloud at the player (1.5s warning). Poison lasts 4s and deals 6 HP/s at level I, +50% per level. Ignores shield. |
-| Healer   | Spawns somewhere on the map and never moves. Heals enemies inside a 170px aura by 3% of their max health per second. |
-| Colossus | Giant with 4x health and a shield pool worth half its health. Slow at full health (0.4x speed), up to 2.0x as its health drops. |
+| Toxic    | Circles the player at a fixed distance. Every 6s throws a poison orb at the player. A hit starts poison lasting 4s, dealing 9 HP/s at level I (+50% per level). Ignores shield. |
+| Healer   | Spawns somewhere on the map and never moves. Heals enemies inside a 260px aura by 4.5% of their max health per second. |
+| Colossus | Giant with 6x health and a shield pool worth half its health. Slow at full health (0.4x speed), up to 2.0x as its health drops. |
 
 - Killing a Mini Boss sets a flag that unlocks the next Boss spawn.
 - If the Mini Boss is still alive (or was not killed) when the Boss timer hits, a second Mini Boss spawns instead.

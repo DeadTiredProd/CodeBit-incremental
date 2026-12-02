@@ -229,12 +229,15 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final int VARIANT_HEALER = 1;
     private static final int VARIANT_COLOSSUS = 2;
     private static final String[] VARIANT_NAMES = {"Toxic", "Healer", "Colossus"};
-    private static final float TOXIC_WARN_TIME = 1.5f;    // telegraph before the poison cloud lands
     private static final float TOXIC_COOLDOWN = 6f;
     private static final float TOXIC_DURATION = 4f;       // seconds the poison lasts
     private static final float TOXIC_BASE_DPS = 6f;       // poison damage per second at boss level 1
     private static final float TOXIC_RADIUS = 120f;
-    private static final float HEALER_RADIUS = 170f;             // size of the healing aura
+    private static final float HEALER_RADIUS = 260f;             // size of the healing aura (was 170)
+    private static final float TOXIC_ORBIT_RADIUS = 240f;        // Toxic circles the player at this distance
+    private static final float TOXIC_ORBIT_SPEED_MULT = 3f;      // orbit turns faster than its walking speed
+    private static final float ENEMY_SHOT_RADIUS = 12f;
+    private static final float ENEMY_SHOT_SPEED = 380f;          // poison orbs fly at the player
     private static final float HEALER_HEAL_PER_SEC = 0.03f;      // share of an enemy's max health healed per second
     private static final float HEALER_SPAWN_CLEARANCE = 320f;    // healers spawn at least this far from the player
     private static final float COLOSSUS_RADIUS = 110f;
@@ -242,10 +245,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final float COLOSSUS_SHIELD_FRACTION = 0.5f;  // shield pool, as a share of its health
     private static final float COLOSSUS_MIN_SPEED = 0.4f;        // speed multiplier at full health
     private static final float COLOSSUS_SPEED_GAIN = 1.6f;       // extra multiplier as health drops (2.0x at zero)
+    private static final float MAIN_BOSS_BUFF = 1.5f;            // all main bosses: +50% health, contact damage, poison and heal
 
     // Poison: a cloud is thrown at the player, then poisons them for a few seconds
-    private float poisonWarnLeft = 0f;   // seconds until a thrown cloud lands
-    private int poisonWarnLevel = 1;     // level of the boss that threw it (sets its strength)
     private float poisonLeft = 0f;       // seconds of poison remaining
     private float poisonDps = 0f;        // poison damage per second
 
@@ -258,7 +260,6 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private final Paint hudHealthPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint hudShieldPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint poisonPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint poisonWarnPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint shieldRingPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     // Persistent tracking
@@ -275,6 +276,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private boolean bossAlive = false;
 
     private final List<Projectile> projectiles = new ArrayList<>();
+    private final List<EnemyShot> enemyShots = new ArrayList<>();   // Toxic poison orbs in flight
     private final int[] runStatStacks = new int[RUN_STAT_COUNT];   // Mini-Boss drops this run
     private final int[] legendaryStacks = new int[LEG_COUNT];      // Main Boss drops this run
     private String bannerText = "";
@@ -358,9 +360,6 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         healAuraPaint.setAlpha(45);                               // translucent healing aura
         poisonPaint.setColor(Color.parseColor("#7CB342"));
         poisonPaint.setAlpha(70);                                 // translucent poison cloud
-        poisonWarnPaint.setColor(Color.parseColor("#9CCC65"));
-        poisonWarnPaint.setStyle(Paint.Style.STROKE);
-        poisonWarnPaint.setStrokeWidth(6f);
         shieldRingPaint.setColor(Color.parseColor("#29B6F6"));    // blue ring: Colossus shield is up
         shieldRingPaint.setStyle(Paint.Style.STROKE);
         shieldRingPaint.setStrokeWidth(10f);
@@ -1031,7 +1030,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         miniBossAlive = false;
         bossAlive = false;
 
-        poisonWarnLeft = 0f;
+        enemyShots.clear();
         poisonLeft = 0f;
         holdRow = -1;
 
@@ -1129,13 +1128,21 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         for (Enemy e : new ArrayList<>(enemies)) {
             if (e.type == Enemy.TYPE_BOSS) updateBossAbility(e, deltaTime);
         }
-        if (poisonWarnLeft > 0f) {
-            poisonWarnLeft -= deltaTime;
-            if (poisonWarnLeft <= 0f) {
-                // The cloud lands on the player. Strength grows 50% per boss level.
-                poisonWarnLeft = 0f;
+        // Toxic poison orbs fly at the player. A hit starts poison, which ignores the shield.
+        Iterator<EnemyShot> shotIt = enemyShots.iterator();
+        while (shotIt.hasNext()) {
+            EnemyShot s = shotIt.next();
+            s.x += s.vx * deltaTime;
+            s.y += s.vy * deltaTime;
+            float sx = s.x - playerX;
+            float sy = s.y - playerY;
+            float reach = playerRadius + ENEMY_SHOT_RADIUS;
+            if (sx * sx + sy * sy <= reach * reach) {
                 poisonLeft = TOXIC_DURATION;
-                poisonDps = TOXIC_BASE_DPS * (1f + 0.5f * (poisonWarnLevel - 1));
+                poisonDps = s.dps;
+                shotIt.remove();
+            } else if (s.x < -50 || s.x > getWidth() + 50 || s.y < -50 || s.y > getHeight() + 50) {
+                shotIt.remove();
             }
         }
         if (poisonLeft > 0f) {
@@ -1196,6 +1203,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                     endRound();
                     return;
                 }
+            } else if (e.type == Enemy.TYPE_BOSS && e.variant == VARIANT_TOXIC) {
+                moveToxicOrbit(e, dx, dy, dist, deltaTime);
             } else {
                 e.x += (dx / dist) * e.speed * deltaTime;
                 e.y += (dy / dist) * e.speed * deltaTime;
@@ -1369,8 +1378,6 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             o.put("lastMiniBossKilled", lastMiniBossKilled);
             o.put("miniBossAlive", miniBossAlive);
             o.put("bossAlive", bossAlive);
-            o.put("poisonWarnLeft", poisonWarnLeft);
-            o.put("poisonWarnLevel", poisonWarnLevel);
             o.put("poisonLeft", poisonLeft);
             o.put("poisonDps", poisonDps);
             o.put("aimAngle", aimAngle);
@@ -1433,8 +1440,6 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             lastMiniBossKilled = o.getBoolean("lastMiniBossKilled");
             miniBossAlive = o.getBoolean("miniBossAlive");
             bossAlive = o.getBoolean("bossAlive");
-            poisonWarnLeft = (float) o.getDouble("poisonWarnLeft");
-            poisonWarnLevel = o.getInt("poisonWarnLevel");
             poisonLeft = (float) o.getDouble("poisonLeft");
             poisonDps = (float) o.getDouble("poisonDps");
             aimAngle = (float) o.getDouble("aimAngle");
@@ -1675,15 +1680,37 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         lastMiniBossKilled = false; // must be killed to unlock boss
     }
 
+    // Toxic: flies in until it reaches its orbit distance, then circles the player at that distance
+    private void moveToxicOrbit(Enemy e, float dx, float dy, float dist, float dt) {
+        if (dist > TOXIC_ORBIT_RADIUS) {
+            e.x += (dx / dist) * e.speed * dt;
+            e.y += (dy / dist) * e.speed * dt;
+            return;
+        }
+        float angle = (float) Math.atan2(e.y - playerY, e.x - playerX);
+        angle += (e.speed * TOXIC_ORBIT_SPEED_MULT / TOXIC_ORBIT_RADIUS) * dt;
+        e.x = playerX + (float) Math.cos(angle) * TOXIC_ORBIT_RADIUS;
+        e.y = playerY + (float) Math.sin(angle) * TOXIC_ORBIT_RADIUS;
+    }
+
+    // Toxic throws a poison orb at the player. Strength grows 50% per boss level, and the boss buff applies.
+    private void spawnToxicShot(Enemy e) {
+        float dx = playerX - e.x;
+        float dy = playerY - e.y;
+        float dist = (float) Math.sqrt(dx * dx + dy * dy);
+        if (dist <= 0f) return;
+        float dps = TOXIC_BASE_DPS * (1f + 0.5f * (e.level - 1)) * MAIN_BOSS_BUFF;
+        enemyShots.add(new EnemyShot(e.x, e.y,
+                dx / dist * ENEMY_SHOT_SPEED, dy / dist * ENEMY_SHOT_SPEED, dps));
+    }
+
     // Runs every frame for each main boss. Each variant has its own behaviour.
     private void updateBossAbility(Enemy e, float dt) {
         switch (e.variant) {
             case VARIANT_TOXIC:
                 e.abilityTimer -= dt;
                 if (e.abilityTimer <= 0f) {
-                    // Throw a poison cloud at the player; it lands after a short warning
-                    poisonWarnLeft = TOXIC_WARN_TIME;
-                    poisonWarnLevel = e.level;
+                    spawnToxicShot(e);
                     e.abilityTimer = TOXIC_COOLDOWN;
                 }
                 break;
@@ -1695,7 +1722,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                     float dx = o.x - e.x;
                     float dy = o.y - e.y;
                     if (dx * dx + dy * dy <= HEALER_RADIUS * HEALER_RADIUS) {
-                        o.health = Math.min(o.maxHealth, o.health + o.maxHealth * HEALER_HEAL_PER_SEC * dt);
+                        o.health = Math.min(o.maxHealth, o.health + o.maxHealth * HEALER_HEAL_PER_SEC * MAIN_BOSS_BUFF * dt);
                     }
                 }
                 break;
@@ -1729,9 +1756,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         int level = mainBossSpawnCount;
         int variant = (level - 1) % 3;      // I Toxic, II Healer, III Colossus, IV Toxic, ...
 
-        float health = (350f + gameTime * 15f) * m;
+        float health = (350f + gameTime * 15f) * m * MAIN_BOSS_BUFF;
         float speed = (55f + gameTime * 2.2f) * m;
-        float damage = (30f + gameTime * 1.1f) * m;
+        float damage = (30f + gameTime * 1.1f) * m * MAIN_BOSS_BUFF;
         int reward = Math.round((80 + (int) (gameTime / 5)) * m);
         float radius = 58f;
         float[] pos = randomEdgePosition();
@@ -1856,7 +1883,6 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         }
 
         // Toxic cloud: a warning ring while it is thrown, then a filled cloud around the player
-        if (poisonWarnLeft > 0f) canvas.drawCircle(playerX, playerY, TOXIC_RADIUS, poisonWarnPaint);
         if (poisonLeft > 0f) canvas.drawCircle(playerX, playerY, TOXIC_RADIUS, poisonPaint);
 
         // Enemies
@@ -1898,6 +1924,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         // Projectiles
         for (Projectile p : projectiles) {
             canvas.drawCircle(p.x, p.y, PROJECTILE_RADIUS, projectilePaint);
+        }
+        // Toxic poison orbs
+        for (EnemyShot s : enemyShots) {
+            canvas.drawCircle(s.x, s.y, ENEMY_SHOT_RADIUS, toxicBossPaint);
         }
 
         // UI: one compact strip across the top, so the map underneath stays visible
@@ -2585,6 +2615,21 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             this.damage = damage;
             this.reward = reward;
             this.type = type;
+        }
+    }
+
+    // Toxic poison orb: flies in a straight line; if it reaches the player it starts poison
+    public static class EnemyShot {
+        public float x, y;
+        public final float vx, vy;
+        public final float dps;     // poison damage per second this orb applies
+
+        public EnemyShot(float x, float y, float vx, float vy, float dps) {
+            this.x = x;
+            this.y = y;
+            this.vx = vx;
+            this.vy = vy;
+            this.dps = dps;
         }
     }
 
