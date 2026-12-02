@@ -155,6 +155,22 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private final GitHubUpdater updater;
     private volatile String updateStatus = "";   // last message from the updater, shown on SETTINGS
 
+    // Tutorial: shown once when the first round starts; SETTINGS > REPLAY TUTORIAL shows it again
+    private static final String[] TUTORIAL_TITLES = {
+            "WELCOME", "YOUR CHARACTER", "FIRE", "CODE BITS", "BOSSES", "MENU & HELP"};
+    private static final String[] TUTORIAL_BODY = {
+            "Code Bits is a survival game. Enemies walk in from the edges toward your character in the middle of the screen.\nSurvive as long as you can.",
+            "Your character stays in the middle and turns to face the nearest threat.\nEnemies that reach you hit your shield first, then your health. The shield refills after a few quiet seconds.",
+            "Hold FIRE to shoot. Let go to stop.\nHold FIRE, then swipe up to lock AUTO so it keeps shooting. Tap FIRE to turn AUTO off.",
+            "Enemies drop Code Bits when destroyed.\nWhen your character dies, spend them in the UPGRADE SHOP on Health, Shield, Attack and more. RESET STATS in CHARACTER refunds everything you spent.",
+            "Mini-Bosses appear every 30 seconds and Bosses every 60 seconds.\nDefeat a Mini-Boss to unlock the next Boss. Bosses are tougher and drop more Code Bits.",
+            "Tap MENU at the bottom left to pause.\nYou can replay this tutorial any time from SETTINGS."
+    };
+    private static final int TUTORIAL_FIRE_PAGE = 2;   // page that shows a sample FIRE button
+    private boolean tutorialSeen = false;               // saved; never show the first-round tutorial again
+    private boolean tutorialActive = false;             // overlay is on screen and pauses the round
+    private int tutorialPage = 0;
+
     // Persistent tracking
     private int highscore = 0;                 // most kills in a single round
     private float totalRoundTime = 0f;         // seconds spent in rounds, all time
@@ -275,6 +291,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         codeBits               = prefs.getInt("codeBits", 100); // new saves start with 100 Code Bits
         vibrationEnabled        = prefs.getBoolean("vibrationEnabled", true);
         multiplierUnlocked      = prefs.getBoolean("multiplierUnlocked", false);
+        tutorialSeen            = prefs.getBoolean("tutorialSeen", false);
 
         highscore               = prefs.getInt("highscore", 0);
         totalRoundTime          = prefs.getFloat("totalRoundTime", 0f);
@@ -314,6 +331,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 .putInt("codeBits", codeBits)
                 .putInt("codeBitsSpent", codeBitsSpent)
                 .putBoolean("multiplierUnlocked", multiplierUnlocked)
+                .putBoolean("tutorialSeen", tutorialSeen)
                 .putBoolean("vibrationEnabled", vibrationEnabled)
                 .putInt("highscore", highscore)
                 .putFloat("totalRoundTime", totalRoundTime)
@@ -391,6 +409,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     }
 
     private void handleTouchDown(float x, float y) {
+        if (tutorialActive) {
+            handleTutorialClick(x, y);   // the tutorial overlay takes all touches
+            return;
+        }
         listDragging = false;
         listMoved = false;
         if (listScreenActive() && inside(listViewportRect(), x, y)) {
@@ -468,9 +490,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private float[] statsButtonRect()     { return menuButtonRect(getHeight() * 0.42f + 300f); }
     private float[] characterButtonRect() { return menuButtonRect(getHeight() * 0.42f + 450f); }
     // Settings screen
-    private float[] settingsToggleRect()  { return menuButtonRect(getHeight() * 0.40f); }
-    private float[] settingsUpdateRect()  { return menuButtonRect(getHeight() * 0.55f); }
-    private float[] settingsBackRect()    { return menuButtonRect(getHeight() * 0.70f); }
+    private float[] settingsToggleRect()  { return menuButtonRect(getHeight() * 0.36f); }
+    private float[] settingsReplayRect()  { return menuButtonRect(getHeight() * 0.48f); }
+    private float[] settingsUpdateRect()  { return menuButtonRect(getHeight() * 0.60f); }
+    private float[] settingsBackRect()    { return menuButtonRect(getHeight() * 0.72f); }
     // Stats screen
     private float[] statsBackRect()       { return menuButtonRect(getHeight() * 0.82f); }
     // Character screen: RESET sits inside the shop border, BACK sits below it
@@ -491,7 +514,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     //  - tap while auto-fire is on: turns auto-fire off
     private void updateFireButton(MotionEvent event) {
         // The FIRE button only works during a round
-        if (showMenu || showUpgradeScreen || paused) {
+        if (showMenu || showUpgradeScreen || paused || tutorialActive) {
             firePointerId = -1;
             fireSwiped = false;
             autoFire = false;
@@ -590,6 +613,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         if (inside(settingsToggleRect(), x, y)) {
             vibrationEnabled = !vibrationEnabled;
             saveUpgrades();
+        } else if (inside(settingsReplayRect(), x, y)) {
+            startTutorial(true);
         } else if (inside(settingsUpdateRect(), x, y)) {
             if (!updater.isBusy()) {
                 updater.start(status -> updateStatus = status);
@@ -627,8 +652,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private boolean tappedButton(float x, float y) {
         if (showMenu) {
             if (showSettings) {
-                return inside(settingsToggleRect(), x, y) || inside(settingsUpdateRect(), x, y)
-                        || inside(settingsBackRect(), x, y);
+                return inside(settingsToggleRect(), x, y) || inside(settingsReplayRect(), x, y)
+                        || inside(settingsUpdateRect(), x, y) || inside(settingsBackRect(), x, y);
             }
             if (showStats) {
                 return inside(statsBackRect(), x, y);
@@ -644,8 +669,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         }
         if (paused) {
             if (showSettings) {
-                return inside(settingsToggleRect(), x, y) || inside(settingsUpdateRect(), x, y)
-                        || inside(settingsBackRect(), x, y);
+                return inside(settingsToggleRect(), x, y) || inside(settingsReplayRect(), x, y)
+                        || inside(settingsUpdateRect(), x, y) || inside(settingsBackRect(), x, y);
             }
             return inside(pauseResumeRect(), x, y) || inside(pauseSettingsRect(), x, y)
                     || inside(pauseMainMenuRect(), x, y);
@@ -831,6 +856,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         lastMiniBossKilled = true;
         miniBossAlive = false;
         bossAlive = false;
+
+        // The first round a character plays starts with the tutorial
+        if (!tutorialSeen) startTutorial(false);
     }
 
     // Records a round's time, longest round, and highscore. Runs once per round, when it
@@ -870,7 +898,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     }
 
     public void update(float deltaTime) {
-        if (showMenu || isGameOver || showUpgradeScreen || paused) return;
+        if (showMenu || isGameOver || showUpgradeScreen || paused || tutorialActive) return;
 
         gameTime += deltaTime;
         long now = System.currentTimeMillis(); // only used for vibration throttling
@@ -1224,6 +1252,11 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     }
 
     public void drawGame(Canvas canvas) {
+        drawScene(canvas);
+        if (tutorialActive) drawTutorialOverlay(canvas);
+    }
+
+    private void drawScene(Canvas canvas) {
         canvas.drawColor(COLOR_BG);
 
         if (showMenu) {
@@ -1420,6 +1453,107 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         text.setTextSize(42f);
     }
 
+    // ===== Tutorial =====
+
+    private void startTutorial(boolean replay) {
+        tutorialPage = 0;
+        tutorialActive = true;
+        touchDown = false;
+        firePointerId = -1;
+        firePressed = false;
+        autoFire = false;
+        if (!replay) {
+            // Saved now, not when it closes, so the tutorial never repeats even if the app is closed mid-way
+            tutorialSeen = true;
+            saveUpgrades();
+        }
+    }
+
+    private void finishTutorial() {
+        tutorialActive = false;
+        touchDown = false;
+        firePressed = false;
+    }
+
+    private void handleTutorialClick(float x, float y) {
+        if (inside(tutorialSkipRect(), x, y)) {
+            finishTutorial();
+        } else if (inside(tutorialNextRect(), x, y)) {
+            if (tutorialPage < TUTORIAL_TITLES.length - 1) {
+                tutorialPage++;
+            } else {
+                finishTutorial();
+            }
+        }
+    }
+
+    private float[] tutorialPanelRect() {
+        return new float[]{SHOP_MARGIN, getHeight() * 0.14f, getWidth() - SHOP_MARGIN, getHeight() * 0.86f};
+    }
+
+    private float[] tutorialSkipRect() {
+        float[] p = tutorialPanelRect();
+        float mid = (p[0] + p[2]) / 2f;
+        return new float[]{p[0] + 30f, p[3] - 150f, mid - 10f, p[3] - 30f};
+    }
+
+    private float[] tutorialNextRect() {
+        float[] p = tutorialPanelRect();
+        float mid = (p[0] + p[2]) / 2f;
+        return new float[]{mid + 10f, p[3] - 150f, p[2] - 30f, p[3] - 30f};
+    }
+
+    private void drawTutorialOverlay(Canvas canvas) {
+        canvas.drawRect(0, 0, getWidth(), getHeight(), dimPaint);
+        float[] p = tutorialPanelRect();
+        canvas.drawRoundRect(p[0], p[1], p[2], p[3], 24f, 24f, shopPanelPaint);
+        canvas.drawRoundRect(p[0], p[1], p[2], p[3], 24f, 24f, shopBorderPaint);
+
+        drawCenteredText(canvas, TUTORIAL_TITLES[tutorialPage], p[1] + 80f, titlePaint(56f));
+
+        smallText.setTextSize(34f);
+        float y = p[1] + 150f;
+        for (String line : wrapText(TUTORIAL_BODY[tutorialPage], p[2] - p[0] - 80f, smallText)) {
+            canvas.drawText(line, p[0] + 40f, y, smallText);
+            y += 48f;
+        }
+
+        if (tutorialPage == TUTORIAL_FIRE_PAGE) {
+            // A sample of the in-round FIRE button, drawn the same way
+            float cx = (p[0] + p[2]) / 2f;
+            float top = y + 30f;
+            canvas.drawRoundRect(cx - 130f, top, cx + 130f, top + 110f, 22f, 22f, accentPaint);
+            darkTextPaint.setTextSize(48f);
+            canvas.drawText("FIRE", cx - darkTextPaint.measureText("FIRE") / 2f, top + 72f, darkTextPaint);
+        }
+
+        smallText.setTextSize(30f);
+        drawCenteredText(canvas, (tutorialPage + 1) + " / " + TUTORIAL_TITLES.length, p[3] - 170f, smallText);
+
+        boolean last = tutorialPage == TUTORIAL_TITLES.length - 1;
+        drawButton(canvas, tutorialSkipRect(), "SKIP");
+        drawPrimaryButton(canvas, tutorialNextRect(), last ? "DONE" : "NEXT");
+    }
+
+    // Word-wraps each paragraph (split on \n) to the given width
+    private List<String> wrapText(String text, float maxWidth, Paint paint) {
+        List<String> lines = new ArrayList<>();
+        for (String paragraph : text.split("\n")) {
+            String line = "";
+            for (String word : paragraph.split(" ")) {
+                String trial = line.isEmpty() ? word : line + " " + word;
+                if (!line.isEmpty() && paint.measureText(trial) > maxWidth) {
+                    lines.add(line);
+                    line = word;
+                } else {
+                    line = trial;
+                }
+            }
+            lines.add(line);
+        }
+        return lines;
+    }
+
     private void drawPauseOverlay(Canvas canvas) {
         canvas.drawRect(0, 0, getWidth(), getHeight(), dimPaint);
         if (showSettings) {
@@ -1438,6 +1572,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         drawCenteredText(canvas, "SETTINGS", getHeight() * 0.22f, titlePaint(72f));
 
         drawButton(canvas, settingsToggleRect(), "VIBRATION: " + (vibrationEnabled ? "ON" : "OFF"));
+        drawButton(canvas, settingsReplayRect(), "REPLAY TUTORIAL");
         drawButton(canvas, settingsUpdateRect(), updater.isBusy() ? "CHECKING..." : "UPDATE FROM GITHUB");
         if (!updateStatus.isEmpty()) {
             smallText.setTextSize(30f);
