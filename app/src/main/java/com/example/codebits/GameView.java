@@ -17,6 +17,7 @@ import android.view.SurfaceView;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Random;
 
 public class GameView extends SurfaceView implements SurfaceHolder.Callback {
@@ -163,13 +164,57 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             "Your character stays in the middle and turns to face the nearest threat.\nEnemies that reach you hit your shield first, then your health. The shield refills after a few quiet seconds.",
             "Hold FIRE to shoot. Let go to stop.\nHold FIRE, then swipe up to lock AUTO so it keeps shooting. Tap FIRE to turn AUTO off.",
             "Enemies drop Code Bits when destroyed.\nWhen your character dies, spend them in the UPGRADE SHOP on Health, Shield, Attack and more. RESET STATS in CHARACTER refunds everything you spent.",
-            "Mini-Bosses appear every 30 seconds and Bosses every 60 seconds.\nDefeat a Mini-Boss to unlock the next Boss. Bosses are tougher and drop more Code Bits.",
+            "Mini-Bosses appear every 30 seconds and Bosses every 60 seconds.\nDefeat a Mini-Boss to unlock the next Boss. Bosses are tougher and drop more Code Bits.\nBosses come in three kinds: Toxic throws poison clouds, Healer stays put and heals enemies near it, Colossus is huge and shielded and speeds up as it loses health.",
             "Tap MENU at the bottom left to pause.\nYou can replay this tutorial any time from SETTINGS."
     };
     private static final int TUTORIAL_FIRE_PAGE = 2;   // page that shows a sample FIRE button
     private boolean tutorialSeen = false;               // saved; never show the first-round tutorial again
     private boolean tutorialActive = false;             // overlay is on screen and pauses the round
     private int tutorialPage = 0;
+
+    // Hold-to-buy in the shop: holding a row keeps buying it
+    private static final long HOLD_DELAY_MS = 350L;    // hold this long before repeat-buying starts
+    private static final long HOLD_REPEAT_MS = 110L;   // then buy again this often
+    private int holdRow = -1;        // shop row under the finger while it is held
+    private long holdNextMs = 0L;    // when the next repeat purchase is due
+    private int holdBuys = 0;        // purchases made during the current hold
+
+    // Main boss variants: I = Toxic, II = Healer, III = Colossus, IV = Toxic, and so on
+    private static final int VARIANT_TOXIC = 0;
+    private static final int VARIANT_HEALER = 1;
+    private static final int VARIANT_COLOSSUS = 2;
+    private static final String[] VARIANT_NAMES = {"Toxic", "Healer", "Colossus"};
+    private static final float TOXIC_WARN_TIME = 1.5f;    // telegraph before the poison cloud lands
+    private static final float TOXIC_COOLDOWN = 6f;
+    private static final float TOXIC_DURATION = 4f;       // seconds the poison lasts
+    private static final float TOXIC_BASE_DPS = 6f;       // poison damage per second at boss level 1
+    private static final float TOXIC_RADIUS = 120f;
+    private static final float HEALER_RADIUS = 170f;             // size of the healing aura
+    private static final float HEALER_HEAL_PER_SEC = 0.03f;      // share of an enemy's max health healed per second
+    private static final float HEALER_SPAWN_CLEARANCE = 320f;    // healers spawn at least this far from the player
+    private static final float COLOSSUS_RADIUS = 110f;
+    private static final float COLOSSUS_HEALTH_MULT = 4f;        // health compared with a normal main boss
+    private static final float COLOSSUS_SHIELD_FRACTION = 0.5f;  // shield pool, as a share of its health
+    private static final float COLOSSUS_MIN_SPEED = 0.4f;        // speed multiplier at full health
+    private static final float COLOSSUS_SPEED_GAIN = 1.6f;       // extra multiplier as health drops (2.0x at zero)
+
+    // Poison: a cloud is thrown at the player, then poisons them for a few seconds
+    private float poisonWarnLeft = 0f;   // seconds until a thrown cloud lands
+    private int poisonWarnLevel = 1;     // level of the boss that threw it (sets its strength)
+    private float poisonLeft = 0f;       // seconds of poison remaining
+    private float poisonDps = 0f;        // poison damage per second
+
+    private final Paint toxicBossPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint healerBossPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint colossusBossPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint healAuraPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint hudBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint hudBarBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint hudHealthPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint hudShieldPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint poisonPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint poisonWarnPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint shieldRingPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     // Persistent tracking
     private int highscore = 0;                 // most kills in a single round
@@ -253,6 +298,25 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         shopBorderPaint.setColor(COLOR_ACCENT);
         shopBorderPaint.setStyle(Paint.Style.STROKE);
         shopBorderPaint.setStrokeWidth(6f);
+
+        toxicBossPaint.setColor(Color.parseColor("#7CB342"));     // green: Toxic boss
+        healerBossPaint.setColor(Color.parseColor("#B2EBF2"));    // pale cyan: Healer boss
+        colossusBossPaint.setColor(Color.parseColor("#607D8B"));  // steel grey: Colossus boss
+        healAuraPaint.setColor(Color.parseColor("#B2EBF2"));
+        healAuraPaint.setAlpha(45);                               // translucent healing aura
+        poisonPaint.setColor(Color.parseColor("#7CB342"));
+        poisonPaint.setAlpha(70);                                 // translucent poison cloud
+        poisonWarnPaint.setColor(Color.parseColor("#9CCC65"));
+        poisonWarnPaint.setStyle(Paint.Style.STROKE);
+        poisonWarnPaint.setStrokeWidth(6f);
+        shieldRingPaint.setColor(Color.parseColor("#29B6F6"));    // blue ring: Colossus shield is up
+        shieldRingPaint.setStyle(Paint.Style.STROKE);
+        shieldRingPaint.setStrokeWidth(10f);
+
+        hudBgPaint.setColor(Color.argb(160, 11, 26, 46));        // HUD strip: the background blue, see-through
+        hudBarBgPaint.setColor(Color.argb(190, 30, 42, 64));
+        hudHealthPaint.setColor(Color.parseColor("#66BB6A"));
+        hudShieldPaint.setColor(Color.parseColor("#29B6F6"));
 
         loadUpgrades();
         applyUpgrades();
@@ -421,6 +485,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             listMoved = false;
             listDownY = y;
             listLastY = y;
+            holdRow = upgradeRowAt(y);
+            holdBuys = 0;
+            holdNextMs = System.currentTimeMillis() + HOLD_DELAY_MS;
             return;
         }
         if (tappedButton(x, y)) {
@@ -461,10 +528,22 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         }
     }
 
+    // Called every frame: a row held without dragging keeps buying, after a short delay
+    private void updateShopHold() {
+        if (!listDragging || listMoved || holdRow < 0) return;
+        long now = System.currentTimeMillis();
+        if (now < holdNextMs) return;
+        buyUpgrade(holdRow);
+        holdBuys++;
+        holdNextMs = now + HOLD_REPEAT_MS;
+    }
+
     private void handleTouchUp(boolean released) {
         if (!listDragging) return;
         listDragging = false;
-        if (released && !listMoved) {
+        holdRow = -1;
+        // A quick tap buys once. A press that already repeat-bought during the hold does not buy again.
+        if (released && !listMoved && holdBuys == 0) {
             int row = upgradeRowAt(listDownY);
             if (row >= 0) {
                 buttonClickVibe();
@@ -490,10 +569,12 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private float[] statsButtonRect()     { return menuButtonRect(getHeight() * 0.42f + 300f); }
     private float[] characterButtonRect() { return menuButtonRect(getHeight() * 0.42f + 450f); }
     // Settings screen
-    private float[] settingsToggleRect()  { return menuButtonRect(getHeight() * 0.36f); }
-    private float[] settingsReplayRect()  { return menuButtonRect(getHeight() * 0.48f); }
-    private float[] settingsUpdateRect()  { return menuButtonRect(getHeight() * 0.60f); }
-    private float[] settingsBackRect()    { return menuButtonRect(getHeight() * 0.72f); }
+    // Settings buttons are spaced in pixels from one top point, so they fit portrait and landscape
+    private float settingsTop() { return getHeight() * 0.34f; }
+    private float[] settingsToggleRect()  { return menuButtonRect(settingsTop()); }
+    private float[] settingsReplayRect()  { return menuButtonRect(settingsTop() + 150f); }
+    private float[] settingsUpdateRect()  { return menuButtonRect(settingsTop() + 300f); }
+    private float[] settingsBackRect()    { return menuButtonRect(settingsTop() + 520f); }
     // Stats screen
     private float[] statsBackRect()       { return menuButtonRect(getHeight() * 0.82f); }
     // Character screen: RESET sits inside the shop border, BACK sits below it
@@ -857,6 +938,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         miniBossAlive = false;
         bossAlive = false;
 
+        poisonWarnLeft = 0f;
+        poisonLeft = 0f;
+        holdRow = -1;
+
         // The first round a character plays starts with the tutorial
         if (!tutorialSeen) startTutorial(false);
     }
@@ -898,6 +983,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     }
 
     public void update(float deltaTime) {
+        updateShopHold();   // runs in the shop too, so it comes before the round-only early return
         if (showMenu || isGameOver || showUpgradeScreen || paused || tutorialActive) return;
 
         gameTime += deltaTime;
@@ -946,6 +1032,37 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 spawnRunnerEnemy(enemySpeed, enemyHealth);
             } else {
                 spawnNormalEnemy(enemySpeed, enemyHealth);
+            }
+        }
+
+        // ===== Main boss abilities and poison =====
+        for (Enemy e : new ArrayList<>(enemies)) {
+            if (e.type == Enemy.TYPE_BOSS) updateBossAbility(e, deltaTime);
+        }
+        if (poisonWarnLeft > 0f) {
+            poisonWarnLeft -= deltaTime;
+            if (poisonWarnLeft <= 0f) {
+                // The cloud lands on the player. Strength grows 50% per boss level.
+                poisonWarnLeft = 0f;
+                poisonLeft = TOXIC_DURATION;
+                poisonDps = TOXIC_BASE_DPS * (1f + 0.5f * (poisonWarnLevel - 1));
+            }
+        }
+        if (poisonLeft > 0f) {
+            float tick = Math.min(poisonLeft, deltaTime);
+            poisonLeft -= tick;
+            // Poison goes straight to health (it ignores the shield) and counts as a hit for regen
+            currentHealth -= poisonDps * tick;
+            lastDamageGameTime = gameTime;
+            damageMultiplier = 1f;
+            noDamageTime = 0f;
+            if (currentHealth <= 0f) {
+                currentHealth = 0f;
+                isGameOver = true;
+                showUpgradeScreen = true;
+                listScroll = 0f;
+                endRound();
+                return;
             }
         }
 
@@ -1057,7 +1174,14 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             }
 
             if (hit != null) {
-                hit.health -= attackDamage * damageMultiplier;
+                // A shield pool (Colossus) takes the hit before health does
+                float hitDamage = attackDamage * damageMultiplier;
+                if (hit.shield > 0f) {
+                    float absorbed = Math.min(hit.shield, hitDamage);
+                    hit.shield -= absorbed;
+                    hitDamage -= absorbed;
+                }
+                hit.health -= hitDamage;
                 projIt.remove();
                 if (hit.health <= 0) {
                     // Successfully killed
@@ -1180,18 +1304,86 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         lastMiniBossKilled = false; // must be killed to unlock boss
     }
 
+    // Runs every frame for each main boss. Each variant has its own behaviour.
+    private void updateBossAbility(Enemy e, float dt) {
+        switch (e.variant) {
+            case VARIANT_TOXIC:
+                e.abilityTimer -= dt;
+                if (e.abilityTimer <= 0f) {
+                    // Throw a poison cloud at the player; it lands after a short warning
+                    poisonWarnLeft = TOXIC_WARN_TIME;
+                    poisonWarnLevel = e.level;
+                    e.abilityTimer = TOXIC_COOLDOWN;
+                }
+                break;
+            case VARIANT_HEALER:
+                // Stationary: heals every other enemy standing inside its aura
+                e.speed = 0f;
+                for (Enemy o : enemies) {
+                    if (o == e || o.health >= o.maxHealth) continue;
+                    float dx = o.x - e.x;
+                    float dy = o.y - e.y;
+                    if (dx * dx + dy * dy <= HEALER_RADIUS * HEALER_RADIUS) {
+                        o.health = Math.min(o.maxHealth, o.health + o.maxHealth * HEALER_HEAL_PER_SEC * dt);
+                    }
+                }
+                break;
+            case VARIANT_COLOSSUS: {
+                // Slow at full health, faster as its health drops
+                float healthFraction = Math.max(0f, e.health / e.maxHealth);
+                e.speed = e.baseSpeed * (COLOSSUS_MIN_SPEED + COLOSSUS_SPEED_GAIN * (1f - healthFraction));
+                break;
+            }
+        }
+    }
+
+    // A random spot on the map, kept away from the player and the screen edges
+    private float[] randomMapPosition() {
+        float margin = 90f;
+        for (int i = 0; i < 30; i++) {
+            float x = margin + random.nextFloat() * (getWidth() - 2 * margin);
+            float y = margin + random.nextFloat() * (getHeight() - 2 * margin);
+            float dx = x - homeX();
+            float dy = y - homeY();
+            if (dx * dx + dy * dy >= HEALER_SPAWN_CLEARANCE * HEALER_SPAWN_CLEARANCE) {
+                return new float[]{x, y};
+            }
+        }
+        return randomEdgePosition();
+    }
+
     private void spawnBoss() {
         float m = enemyMultiplier();
-        float[] pos = randomEdgePosition();
+        String name = nextMainBossName();   // also counts up the boss number
+        int level = mainBossSpawnCount;
+        int variant = (level - 1) % 3;      // I Toxic, II Healer, III Colossus, IV Toxic, ...
 
-        // Much stronger
         float health = (350f + gameTime * 15f) * m;
         float speed = (55f + gameTime * 2.2f) * m;
         float damage = (30f + gameTime * 1.1f) * m;
         int reward = Math.round((80 + (int) (gameTime / 5)) * m);
+        float radius = 58f;
+        float[] pos = randomEdgePosition();
 
-        Enemy boss = new Enemy(pos[0], pos[1], 58f, speed, health, health, damage, reward, Enemy.TYPE_BOSS);
-        boss.name = nextMainBossName();
+        if (variant == VARIANT_COLOSSUS) {
+            // Giant with massive health. Its shield pool takes hits before its health does.
+            radius = COLOSSUS_RADIUS;
+            health *= COLOSSUS_HEALTH_MULT;
+        } else if (variant == VARIANT_HEALER) {
+            pos = randomMapPosition();      // healers are dropped somewhere on the map
+        }
+
+        Enemy boss = new Enemy(pos[0], pos[1], radius, speed, health, health, damage, reward, Enemy.TYPE_BOSS);
+        boss.name = name + " (" + VARIANT_NAMES[variant] + ")";
+        boss.level = level;
+        boss.variant = variant;
+        if (variant == VARIANT_COLOSSUS) {
+            boss.shield = health * COLOSSUS_SHIELD_FRACTION;
+            boss.maxShield = boss.shield;
+        }
+        if (variant == VARIANT_TOXIC) {
+            boss.abilityTimer = 4f;         // first poison cloud after a few seconds
+        }
         enemies.add(boss);
         bossAlive = true;
         lastMiniBossKilled = false; // reset for next cycle
@@ -1284,11 +1476,24 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         }
         drawAimTriangle(canvas);
 
+        // Healer auras: drawn under the enemies so the enemies inside stay easy to see
+        for (Enemy e : enemies) {
+            if (e.type == Enemy.TYPE_BOSS && e.variant == VARIANT_HEALER) {
+                canvas.drawCircle(e.x, e.y, HEALER_RADIUS, healAuraPaint);
+            }
+        }
+
+        // Toxic cloud: a warning ring while it is thrown, then a filled cloud around the player
+        if (poisonWarnLeft > 0f) canvas.drawCircle(playerX, playerY, TOXIC_RADIUS, poisonWarnPaint);
+        if (poisonLeft > 0f) canvas.drawCircle(playerX, playerY, TOXIC_RADIUS, poisonPaint);
+
         // Enemies
         for (Enemy e : enemies) {
             Paint paint;
             if (e.type == Enemy.TYPE_BOSS) {
-                paint = bossPaint;
+                paint = e.variant == VARIANT_TOXIC ? toxicBossPaint
+                        : e.variant == VARIANT_HEALER ? healerBossPaint
+                        : e.variant == VARIANT_COLOSSUS ? colossusBossPaint : bossPaint;
             } else if (e.type == Enemy.TYPE_MINI_BOSS) {
                 paint = miniBossPaint;
             } else if (e.type == Enemy.TYPE_TANK) {
@@ -1299,6 +1504,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 paint = enemyPaint;
             }
             canvas.drawCircle(e.x, e.y, e.radius, paint);
+            if (e.type == Enemy.TYPE_BOSS && e.shield > 0f) {
+                canvas.drawCircle(e.x, e.y, e.radius + 10f, shieldRingPaint);   // Colossus shield is up
+            }
 
             // Health bar
             float barWidth = e.radius * 2.2f;
@@ -1320,30 +1528,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             canvas.drawCircle(p.x, p.y, PROJECTILE_RADIUS, projectilePaint);
         }
 
-        // UI
-        canvas.drawText("HP: " + (int) currentHealth + " / " + (int) maxHealth, 40f, 55f, textPaint);
-        canvas.drawText("Shield: " + (int) currentShield + " / " + (int) maxShield, 40f, 100f, textPaint);
-        canvas.drawText("Code Bits: " + codeBits, 40f, 145f, textPaint);
-        canvas.drawText("Kills: " + roundKills, 40f, 190f, textPaint);
-        if (multiplierUnlocked) {
-            canvas.drawText(String.format("Dmg x%.4f", damageMultiplier), 40f, 235f, textPaint);
-        }
-        canvas.drawText("Mini-Bosses: " + roundMiniBossKills + "   Main Bosses: " + roundBossKills, 40f, 280f, textPaint);
-        canvas.drawText(String.format("Enemy x%.1f", enemyMultiplier()), 40f, 325f, textPaint);
-        drawFitted(canvas, nextSpawnLabel(), 40f, 370f, getWidth() - 80f, textPaint);
-        canvas.drawText("Time: " + (int) gameTime + "s", getWidth() - 250f, 55f, textPaint);
-        canvas.drawText("Best: " + highscore, getWidth() - 250f, 190f, textPaint);
-
-        // Boss status indicators
-        if (miniBossAlive) {
-            smallText.setColor(Color.parseColor("#CE93D8"));
-            canvas.drawText("MINI-BOSS ALIVE", getWidth() - 280f, 100f, smallText);
-        }
-        if (bossAlive) {
-            smallText.setColor(Color.parseColor("#FFB74D"));
-            canvas.drawText("MAIN BOSS ALIVE", getWidth() - 300f, 135f, smallText);
-        }
-        smallText.setColor(Color.WHITE);
+        // UI: one compact strip across the top, so the map underneath stays visible
+        drawHud(canvas);
 
         // In-round MENU button
         drawButton(canvas, hudMenuRect(), "MENU");
@@ -1554,6 +1740,64 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         return lines;
     }
 
+    // In-round HUD: a translucent strip at the top. Left: HP and shield bars. Right: Code Bits and kills.
+    // Bottom row: time and enemy strength on the left, the next boss (or a live boss) on the right.
+    private void drawHud(Canvas canvas) {
+        float w = getWidth();
+        float right = w - 32f;
+        canvas.drawRoundRect(12f, 12f, w - 12f, 130f, 18f, 18f, hudBgPaint);
+
+        float barW = Math.min(380f, w * 0.32f);
+        String hpLabel = "HP " + (int) currentHealth + "/" + (int) maxHealth;
+        if (poisonLeft > 0f) hpLabel += "   POISON -" + Math.round(poisonDps) + "/s";
+        drawHudBar(canvas, 32f, 24f, barW, 26f, currentHealth / maxHealth, hpLabel, hudHealthPaint);
+        drawHudBar(canvas, 32f, 56f, barW, 26f, maxShield > 0f ? currentShield / maxShield : 0f,
+                "SHIELD " + (int) currentShield + "/" + (int) maxShield, hudShieldPaint);
+
+        textPaint.setTextSize(34f);
+        String bits = "Code Bits " + codeBits;
+        canvas.drawText(bits, right - textPaint.measureText(bits), 48f, textPaint);
+        textPaint.setTextSize(42f);
+
+        smallText.setTextSize(26f);
+        smallText.setColor(COLOR_TEXT);
+        String kills = "Kills " + roundKills + "   Best " + highscore;
+        if (multiplierUnlocked) kills += String.format("   Dmg x%.4f", damageMultiplier);
+        canvas.drawText(kills, right - smallText.measureText(kills), 88f, smallText);
+
+        smallText.setTextSize(24f);
+        int seconds = (int) gameTime;
+        String timeInfo = String.format(Locale.US, "Time %d:%02d   Enemy x%.1f", seconds / 60, seconds % 60, enemyMultiplier());
+        canvas.drawText(timeInfo, 32f, 116f, smallText);
+
+        String status;
+        if (bossAlive) {
+            status = "MAIN BOSS ALIVE";
+            smallText.setColor(Color.parseColor("#FFB74D"));
+        } else if (miniBossAlive) {
+            status = "MINI-BOSS ALIVE";
+            smallText.setColor(Color.parseColor("#CE93D8"));
+        } else {
+            status = nextSpawnLabel();
+            smallText.setColor(COLOR_TEXT);
+        }
+        canvas.drawText(status, right - smallText.measureText(status), 116f, smallText);
+        smallText.setColor(COLOR_TEXT);
+        smallText.setTextSize(26f);
+    }
+
+    // A filled bar with a label inside it
+    private void drawHudBar(Canvas canvas, float x, float y, float barW, float barH, float fraction,
+                            String label, Paint fill) {
+        canvas.drawRoundRect(x, y, x + barW, y + barH, 8f, 8f, hudBarBgPaint);
+        float f = Math.max(0f, Math.min(1f, fraction));
+        if (f > 0f) canvas.drawRoundRect(x, y, x + barW * f, y + barH, 8f, 8f, fill);
+        smallText.setTextSize(20f);
+        smallText.setColor(COLOR_TEXT);
+        canvas.drawText(label, x + 8f, y + barH - 7f, smallText);
+        smallText.setTextSize(26f);
+    }
+
     private void drawPauseOverlay(Canvas canvas) {
         canvas.drawRect(0, 0, getWidth(), getHeight(), dimPaint);
         if (showSettings) {
@@ -1618,15 +1862,29 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 String.format("Greed: x%.2f Code Bits/kill", greedMultiplier),
         };
 
-        // Fit every stat on screen: one card per stat, scaled down only when the screen is short
-        float top = getHeight() * 0.18f;
+        // Fit every stat on screen: one card per stat, scaled down only when the screen is short.
+        // Portrait stacks the two sections; landscape puts them side by side.
         float backTop = getHeight() * 0.82f;
-        int rows = Math.max(scoreLeft.length, scoreRight.length) + Math.max(charLeft.length, charRight.length);
         float cardGap = 10f;
-        float cardH = Math.min(84f, Math.max(48f, (backTop - top - 2 * SECTION_HEADER_H - 20f) / rows - cardGap));
-
-        float next = drawStatSection(canvas, "HIGHSCORE", scoreLeft, scoreRight, top, cardH, cardGap);
-        drawStatSection(canvas, "CHARACTER STATS", charLeft, charRight, next + 10f, cardH, cardGap);
+        float margin = 50f;
+        float colGap = 16f;
+        int maxRows = Math.max(Math.max(scoreLeft.length, scoreRight.length), Math.max(charLeft.length, charRight.length));
+        if (getWidth() > getHeight()) {
+            float top = getHeight() * 0.20f;
+            float cardH = Math.min(84f, Math.max(40f, (backTop - top - SECTION_HEADER_H - 20f) / maxRows - cardGap));
+            float half = (getWidth() - 2 * margin - colGap) / 2f;
+            drawStatSection(canvas, "HIGHSCORE", scoreLeft, scoreRight, margin, margin + half, top, cardH, cardGap);
+            drawStatSection(canvas, "CHARACTER STATS", charLeft, charRight,
+                    margin + half + colGap, getWidth() - margin, top, cardH, cardGap);
+        } else {
+            float top = getHeight() * 0.18f;
+            int rows = Math.max(scoreLeft.length, scoreRight.length) + Math.max(charLeft.length, charRight.length);
+            float cardH = Math.min(84f, Math.max(48f, (backTop - top - 2 * SECTION_HEADER_H - 20f) / rows - cardGap));
+            float next = drawStatSection(canvas, "HIGHSCORE", scoreLeft, scoreRight, margin, getWidth() - margin,
+                    top, cardH, cardGap);
+            drawStatSection(canvas, "CHARACTER STATS", charLeft, charRight, margin, getWidth() - margin,
+                    next + 10f, cardH, cardGap);
+        }
 
         drawButton(canvas, statsBackRect(), "BACK");
     }
@@ -1634,19 +1892,18 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     // One STATS section: a heading, then a two-column grid where every stat is its own button.
     // Returns the y position just below the section.
     private float drawStatSection(Canvas canvas, String title, String[] left, String[] right,
-                                  float top, float cardH, float gap) {
-        canvas.drawText(title, 80f, top + 36f, titlePaint(40f));
+                                  float x0, float x1, float top, float cardH, float gap) {
+        canvas.drawText(title, x0 + 30f, top + 36f, titlePaint(40f));
 
-        float margin = 50f;
         float colGap = 16f;
-        float colW = (getWidth() - 2 * margin - colGap) / 2f;
+        float colW = (x1 - x0 - colGap) / 2f;
         int rows = Math.max(left.length, right.length);
         float gridTop = top + SECTION_HEADER_H;
         for (int i = 0; i < rows; i++) {
             float y = gridTop + i * (cardH + gap);
-            if (i < left.length) drawStatCard(canvas, margin, y, margin + colW, y + cardH, left[i]);
+            if (i < left.length) drawStatCard(canvas, x0, y, x0 + colW, y + cardH, left[i]);
             if (i < right.length) {
-                float x = margin + colW + colGap;
+                float x = x0 + colW + colGap;
                 drawStatCard(canvas, x, y, x + colW, y + cardH, right[i]);
             }
         }
@@ -1805,7 +2062,13 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
         public float x, y;
         public final float radius;
-        public final float speed;
+        public float speed;               // the Colossus changes this as its health drops; the Healer stays at 0
+        public final float baseSpeed;
+        public int level = 0;             // main bosses: boss number (I = 1, II = 2, ...)
+        public int variant = 0;           // main bosses: 0 = Toxic, 1 = Healer, 2 = Colossus
+        public float abilityTimer = 0f;   // seconds until the next ability step
+        public float shield = 0f;         // Colossus: absorbs hits before health
+        public float maxShield = 0f;
         public float health;
         public final float maxHealth;
         public final float damage;
@@ -1818,6 +2081,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             this.y = y;
             this.radius = radius;
             this.speed = speed;
+            this.baseSpeed = speed;
             this.health = health;
             this.maxHealth = maxHealth;
             this.damage = damage;

@@ -43,6 +43,14 @@ is already newer than the latest release, it reports "Already up to date".
 | Mini Boss  | Every 30s    | Purple, larger | Must be killed to allow a real Boss        |
 | Boss       | Every 60s    | Orange, big    | Only spawns if previous Mini Boss was killed. Otherwise another Mini Boss spawns |
 
+Main Bosses come in three variants, cycling by number (I Toxic, II Healer, III Colossus, IV Toxic, ...):
+
+| Variant  | Behaviour                                                                                   |
+|----------|---------------------------------------------------------------------------------------------|
+| Toxic    | Every 6s throws a poison cloud at the player (1.5s warning). Poison lasts 4s and deals 6 HP/s at level I, +50% per level. Ignores shield. |
+| Healer   | Spawns somewhere on the map and never moves. Heals enemies inside a 170px aura by 3% of their max health per second. |
+| Colossus | Giant with 4x health and a shield pool worth half its health. Slow at full health (0.4x speed), up to 2.0x as its health drops. |
+
 - Killing a Mini Boss sets a flag that unlocks the next Boss spawn.
 - If the Mini Boss is still alive (or was not killed) when the Boss timer hits, a second Mini Boss spawns instead.
 
@@ -69,4 +77,5 @@ is already newer than the latest release, it reports "Already up to date".
 - After death → upgrade shop
 - Tap upgrades to spend Code Bits
 - Drag inside the shop border to scroll the upgrade list
+- Tap an upgrade to buy it once. Hold it to keep buying
 - Tap **START NEXT RUN** to begin again
