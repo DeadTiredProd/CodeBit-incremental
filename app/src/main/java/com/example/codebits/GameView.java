@@ -15,6 +15,7 @@ import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
@@ -60,7 +61,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final float CRIT_DAMAGE_PER_LEVEL = 1f;   // +x1 per level, so level 10 = x12
 
     // ===== Run-only drops: cleared when the run ends =====
-    private static final float RUN_STAT_BONUS = 0.25f;        // +25% per Mini-Boss stat drop
+    private static final float RUN_STAT_BONUS = 0.25f;        // +25% per Stat Code spent on a stat
+    private static final int STAT_CODE_COST = 1;             // one Stat Code buys one stat upgrade
+    private static final int STAT_OFFER_COUNT = 3;           // the stat menu offers 3 random stats
     private static final int RUN_STAT_ATTACK = 0;
     private static final int RUN_STAT_ATTACK_SPEED = 1;
     private static final int RUN_STAT_PROJ_SPEED = 2;
@@ -131,6 +134,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     public int critDamageLevel = 0;
     public int greedLevel = 0;
     public int codeBits = 0;
+    public int statCodes = 0;               // dropped by Mini-Bosses; spent on run stat upgrades, cleared on death
     private int codeBitsSpent = 0;          // lifetime spend on upgrades, refunded on reset
     private boolean multiplierUnlocked = false;
 
@@ -153,7 +157,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private int roundKills = 0;
     private int roundMiniBossKills = 0;    // mini-bosses killed this round
     private int roundBossKills = 0;        // bosses killed this round
-    private int mainBossSpawnCount = 0;    // main bosses spawned this round (drives roman numerals)
+    private int mainBossSpawnCount = 0;    // main bosses spawned this round (boss number, sets its strength)
     private float damageMultiplier = 1f;
     private float lastDamageGameTime = 0f; // game time of last hit of any kind (shield regen delay)
     private float lastAttackGameTime = 0f;
@@ -201,7 +205,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             "Hold FIRE to shoot and let go to stop. Hold, then swipe up to lock AUTO. Tap FIRE to unlock. Try it below:",
             "Enemies drop Code Bits. Spend them in the upgrade shop after each death. Hold an upgrade to keep buying it. RESET in CHARACTER refunds everything.",
             "Mini-Bosses come every 30 seconds. Kill one to unlock the next Boss, which comes every 60 seconds. Bosses are Toxic (poison), Healer (heals nearby enemies) or Colossus (shielded, faster as it loses health).",
-            "Each Mini-Boss kill gives a random stat boost for the run: Attack, Attack Speed, Projectile Speed, Max Health or Max Shield. Each stack adds +25%.",
+            "Each Mini-Boss you kill with your shots drops 1 Stat Code. Tap STAT during a run to spend one: pick 1 of 3 random stats (Attack, Attack Speed, Projectile Speed, Max Health or Max Shield). Each stack adds +25%. Stat Codes and these stat boosts are lost when you die.",
             "Each Boss kill gives a random Legendary for the run. Bounce: shots bounce off the edges. Pierce: shots pass through enemies. Splitter: extra streams fire around you. Pairs unlock synergies.",
             "Kills and crits build the Dmg multiplier once it is unlocked in the shop. Taking damage resets it. Crit Chance and Crit Damage are upgrades in the shop too.",
             "Tap MENU at the bottom left to pause. Leaving to the menu saves your run, and CONTINUE RUN picks it up. Only a death ends a run. Replay this tutorial from SETTINGS."
@@ -224,7 +228,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private long holdNextMs = 0L;    // when the next repeat purchase is due
     private int holdBuys = 0;        // purchases made during the current hold
 
-    // Main boss variants: I = Toxic, II = Healer, III = Colossus, IV = Toxic, and so on
+    // Main boss variants by spawn number: Toxic, Healer, Colossus, then Toxic again, and so on
     private static final int VARIANT_TOXIC = 0;
     private static final int VARIANT_HEALER = 1;
     private static final int VARIANT_COLOSSUS = 2;
@@ -246,6 +250,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final float COLOSSUS_MIN_SPEED = 0.4f;        // speed multiplier at full health
     private static final float COLOSSUS_SPEED_GAIN = 1.6f;       // extra multiplier as health drops (2.0x at zero)
     private static final float MAIN_BOSS_BUFF = 1.5f;            // all main bosses: +50% health, contact damage, poison and heal
+    // Main bosses grow with every boss spawned this round (normal enemies do not). Each boss number adds
+    // this much to its health, contact damage and poison. Health also grows faster with time than normal enemies.
+    private static final float BOSS_LEVEL_GROWTH = 0.5f;         // +50% per boss number after the first
 
     // Poison: a cloud is thrown at the player, then poisons them for a few seconds
     private float poisonLeft = 0f;       // seconds of poison remaining
@@ -274,6 +281,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private boolean lastMiniBossKilled = true; // start true so first boss can appear
     private boolean miniBossAlive = false;
     private boolean bossAlive = false;
+
+    // Stat menu: spends Stat Codes on one of 3 random run stats. Open only during a round.
+    private boolean statMenuOpen = false;
+    private final int[] statOffers = new int[STAT_OFFER_COUNT];   // stat indices shown in the menu
 
     private final List<Projectile> projectiles = new ArrayList<>();
     private final List<EnemyShot> enemyShots = new ArrayList<>();   // Toxic poison orbs in flight
@@ -416,6 +427,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         // Saves from v8 allowed up to 100; crit damage now caps at 10
         critDamageLevel         = Math.min(CRIT_DAMAGE_MAX_LEVEL, prefs.getInt("critDamageLevel", 0));
         codeBits               = prefs.getInt("codeBits", 100); // new saves start with 100 Code Bits
+        statCodes              = prefs.getInt("statCodes", 0);
         vibrationEnabled        = prefs.getBoolean("vibrationEnabled", true);
         multiplierUnlocked      = prefs.getBoolean("multiplierUnlocked", false);
         tutorialSeen            = prefs.getBoolean("tutorialSeen", false);
@@ -461,6 +473,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 .putInt("critDamageLevel", critDamageLevel)
                 .putInt("codeBits", codeBits)
                 .putInt("codeBitsSpent", codeBitsSpent)
+                .putInt("statCodes", statCodes)
                 .putBoolean("multiplierUnlocked", multiplierUnlocked)
                 .putBoolean("tutorialSeen", tutorialSeen)
                 .putBoolean("vibrationEnabled", vibrationEnabled)
@@ -544,6 +557,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private void handleTouchDown(float x, float y) {
         if (tutorialActive) {
             handleTutorialClick(x, y);   // the tutorial overlay takes all touches
+            return;
+        }
+        if (statMenuOpen) {
+            handleStatMenuClick(x, y);   // the stat menu takes all touches while it is up
             return;
         }
         if (updatePromptVisible()) {
@@ -661,6 +678,25 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private float[] hudMenuRect()         { return new float[]{30f, getHeight() - 150f, 260f, getHeight() - 40f}; }
     // In-round FIRE button, bottom-right corner (hold to shoot)
     private float[] fireButtonRect()      { return new float[]{getWidth() - 260f, getHeight() - 150f, getWidth() - 30f, getHeight() - 40f}; }
+    // In-round STAT button, next to MENU: opens the stat menu to spend Stat Codes
+    private float[] hudStatRect()         { return new float[]{280f, getHeight() - 150f, 510f, getHeight() - 40f}; }
+
+    // Stat menu: a panel with 3 offers and a CLOSE button
+    private float[] statMenuPanelRect() {
+        float top = getHeight() * 0.22f;
+        return new float[]{SHOP_MARGIN, top, getWidth() - SHOP_MARGIN, top + 760f};
+    }
+
+    private float[] statOfferRect(int i) {
+        float[] p = statMenuPanelRect();
+        float top = p[1] + 175f + i * 140f;
+        return new float[]{p[0] + 30f, top, p[2] - 30f, top + 120f};
+    }
+
+    private float[] statCloseRect() {
+        float[] p = statMenuPanelRect();
+        return new float[]{p[0] + 30f, p[3] - 120f, p[2] - 30f, p[3] - 30f};
+    }
 
     // FIRE button input:
     //  - hold: shoot while a finger is on the button
@@ -668,7 +704,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     //  - tap while auto-fire is on: turns auto-fire off
     private void updateFireButton(MotionEvent event) {
         // The FIRE button only works during a round
-        if (showMenu || showUpgradeScreen || paused || tutorialActive) {
+        if (showMenu || showUpgradeScreen || paused || tutorialActive || statMenuOpen) {
             firePointerId = -1;
             fireSwiped = false;
             autoFire = false;
@@ -783,6 +819,23 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private void handleHudClick(float x, float y) {
         if (inside(hudMenuRect(), x, y)) {
             paused = true;
+        } else if (inside(hudStatRect(), x, y)) {
+            openStatMenu();
+        }
+    }
+
+    // Stat menu: tap one of the 3 offers to spend a Stat Code on it, or CLOSE to keep the codes
+    private void handleStatMenuClick(float x, float y) {
+        for (int i = 0; i < STAT_OFFER_COUNT; i++) {
+            if (inside(statOfferRect(i), x, y)) {
+                buttonClickVibe();
+                buyStatUpgrade(i);
+                return;
+            }
+        }
+        if (inside(statCloseRect(), x, y)) {
+            buttonClickVibe();
+            statMenuOpen = false;
         }
     }
 
@@ -831,7 +884,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             return inside(pauseResumeRect(), x, y) || inside(pauseSettingsRect(), x, y)
                     || inside(pauseMainMenuRect(), x, y);
         }
-        return inside(hudMenuRect(), x, y);
+        return inside(hudMenuRect(), x, y) || inside(hudStatRect(), x, y);
     }
 
     // Short tap feedback when a button is pressed (respects the vibration setting)
@@ -1022,6 +1075,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         mainBossSpawnCount = 0;
         damageMultiplier = 1f;
         clearRunDrops();
+        statMenuOpen = false;
+        rollStatOffers();
 
         // Reset boss timers
         nextMiniBossTime = 30f;
@@ -1045,6 +1100,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         if (!roundActive) return;
         roundActive = false;
         clearRunDrops();
+        // Stat Codes and the stat upgrades they bought are run-only: a death clears both
+        statCodes = 0;
+        statMenuOpen = false;
         clearSavedRun();   // a death is the only thing that ends a saved run
         totalRoundTime += gameTime;
         if (gameTime > longestRound) longestRound = gameTime;
@@ -1079,7 +1137,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     public void update(float deltaTime) {
         updateShopHold();   // runs in the shop too, so it comes before the round-only early return
-        if (showMenu || isGameOver || showUpgradeScreen || paused || tutorialActive) return;
+        if (showMenu || isGameOver || showUpgradeScreen || paused || tutorialActive || statMenuOpen) return;
 
         gameTime += deltaTime;
         if (bannerTimer > 0f) bannerTimer -= deltaTime;
@@ -1311,7 +1369,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                     if (hit.type == Enemy.TYPE_MINI_BOSS) {
                         miniBossAlive = false;
                         lastMiniBossKilled = true;
-                        grantRandomStat();
+                        grantStatCode();
                     } else if (hit.type == Enemy.TYPE_BOSS) {
                         bossAlive = false;
                         grantLegendary(random.nextInt(LEG_COUNT));
@@ -1479,6 +1537,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             isGameOver = false;
             showUpgradeScreen = false;
             paused = false;
+            statMenuOpen = false;
+            rollStatOffers();
             lastRunSaveTime = gameTime;
         } catch (JSONException ex) {
             // Unreadable save: drop it rather than crash on launch
@@ -1505,9 +1565,47 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         return 1f + RUN_STAT_BONUS * runStatStacks[stat];
     }
 
-    // Mini-Boss drop: one random stat boost for the rest of the run
-    private void grantRandomStat() {
-        int stat = random.nextInt(RUN_STAT_COUNT);
+    // Mini-Boss drop: exactly one Stat Code, only when the player's shot kills it
+    private void grantStatCode() {
+        statCodes++;
+        saveUpgrades();
+        showBanner("+1 Stat Code");
+    }
+
+    // Picks 3 different random stats for the stat menu. Rolled at run start, after a purchase and on load.
+    private void rollStatOffers() {
+        List<Integer> pool = new ArrayList<>();
+        for (int i = 0; i < RUN_STAT_COUNT; i++) pool.add(i);
+        Collections.shuffle(pool, random);
+        for (int i = 0; i < STAT_OFFER_COUNT; i++) statOffers[i] = pool.get(i);
+    }
+
+    private void openStatMenu() {
+        if (statCodes < STAT_CODE_COST) {
+            showBanner("No Stat Codes - kill a Mini-Boss with your shots");
+            return;
+        }
+        // Release FIRE so the shots stop while the menu is up
+        firePointerId = -1;
+        fireSwiped = false;
+        autoFire = false;
+        firePressed = false;
+        statMenuOpen = true;
+    }
+
+    // Spends one Stat Code on the stat in the chosen offer slot. The menu closes and new offers are rolled.
+    private void buyStatUpgrade(int slot) {
+        if (statCodes < STAT_CODE_COST) return;
+        statCodes -= STAT_CODE_COST;
+        applyRunStat(statOffers[slot]);
+        statMenuOpen = false;
+        rollStatOffers();
+        saveUpgrades();
+        saveRun();
+    }
+
+    // Run-only stat boost: +25% per stack, cleared when the run ends
+    private void applyRunStat(int stat) {
         runStatStacks[stat]++;
         // Keep the current health and shield fractions when the maxima go up
         float healthFraction = maxHealth > 0f ? currentHealth / maxHealth : 1f;
@@ -1699,7 +1797,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         float dy = playerY - e.y;
         float dist = (float) Math.sqrt(dx * dx + dy * dy);
         if (dist <= 0f) return;
-        float dps = TOXIC_BASE_DPS * (1f + 0.5f * (e.level - 1)) * MAIN_BOSS_BUFF;
+        float dps = TOXIC_BASE_DPS * bossLevelScale(e.level) * MAIN_BOSS_BUFF;
         enemyShots.add(new EnemyShot(e.x, e.y,
                 dx / dist * ENEMY_SHOT_SPEED, dy / dist * ENEMY_SHOT_SPEED, dps));
     }
@@ -1752,13 +1850,14 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     private void spawnBoss() {
         float m = enemyMultiplier();
-        String name = nextMainBossName();   // also counts up the boss number
+        mainBossSpawnCount++;               // counts up the boss number each round
         int level = mainBossSpawnCount;
-        int variant = (level - 1) % 3;      // I Toxic, II Healer, III Colossus, IV Toxic, ...
+        int variant = (level - 1) % 3;      // Toxic, Healer, Colossus, Toxic, ...
 
-        float health = (350f + gameTime * 15f) * m * MAIN_BOSS_BUFF;
+        float levelScale = bossLevelScale(level);
+        float health = (350f + gameTime * 15f) * m * MAIN_BOSS_BUFF * levelScale;
         float speed = (55f + gameTime * 2.2f) * m;
-        float damage = (30f + gameTime * 1.1f) * m * MAIN_BOSS_BUFF;
+        float damage = (30f + gameTime * 1.1f) * m * MAIN_BOSS_BUFF * levelScale;
         int reward = Math.round((80 + (int) (gameTime / 5)) * m);
         float radius = 58f;
         float[] pos = randomEdgePosition();
@@ -1772,7 +1871,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         }
 
         Enemy boss = new Enemy(pos[0], pos[1], radius, speed, health, health, damage, reward, Enemy.TYPE_BOSS);
-        boss.name = name + " (" + VARIANT_NAMES[variant] + ")";
+        boss.name = VARIANT_NAMES[variant] + " Boss";
         boss.level = level;
         boss.variant = variant;
         if (variant == VARIANT_COLOSSUS) {
@@ -1792,34 +1891,28 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         return 1f + ENEMY_MULT_PER_BOSS * roundBossKills;
     }
 
-    // Names main bosses "Main Boss I", "Main Boss II", ... counting up each round.
-    // Mini-bosses keep a plain "Mini-Boss" name with their own separate schedule.
-    private String nextMainBossName() {
-        mainBossSpawnCount++;
-        return "Main Boss " + toRoman(mainBossSpawnCount);
+    // Main boss strength by boss number: x1.0 for the first, then +50% for each one after it
+    private float bossLevelScale(int level) {
+        return 1f + BOSS_LEVEL_GROWTH * (level - 1);
     }
 
-    // HUD line predicting the next boss event, e.g. "Next: Main Boss II in 12s"
+    // Name of the main boss on the field, e.g. "Healer Boss". Mini-bosses keep "Mini-Boss".
+    private String aliveMainBossName() {
+        for (Enemy e : enemies) {
+            if (e.type == Enemy.TYPE_BOSS) return e.name;
+        }
+        return "Main Boss";
+    }
+
+    // HUD line predicting the next boss event, e.g. "Next: Healer Boss in 12s".
+    // The next main boss uses the variant that comes after the last one spawned.
     private String nextSpawnLabel() {
         boolean slotIsMain = nextBossTime <= nextMiniBossTime;
         float due = slotIsMain ? nextBossTime : nextMiniBossTime;
         boolean willBeMain = slotIsMain && lastMiniBossKilled && !bossAlive;
         int secondsLeft = Math.max(0, (int) Math.ceil(due - gameTime));
-        String what = willBeMain ? "Main Boss " + toRoman(mainBossSpawnCount + 1) : "Mini-Boss";
+        String what = willBeMain ? VARIANT_NAMES[mainBossSpawnCount % 3] + " Boss" : "Mini-Boss";
         return "Next: " + what + " in " + secondsLeft + "s";
-    }
-
-    private static String toRoman(int n) {
-        int[] values = {1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1};
-        String[] symbols = {"M", "CM", "D", "CD", "C", "XC", "L", "XL", "X", "IX", "V", "IV", "I"};
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < values.length; i++) {
-            while (n >= values[i]) {
-                n -= values[i];
-                sb.append(symbols[i]);
-            }
-        }
-        return sb.toString();
     }
 
     private float[] randomEdgePosition() {
@@ -1934,8 +2027,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         drawHud(canvas);
         drawRunDrops(canvas);
 
-        // In-round MENU button
+        // In-round MENU button and STAT button (shows how many Stat Codes are held)
         drawButton(canvas, hudMenuRect(), "MENU");
+        drawButton(canvas, hudStatRect(), "STAT " + statCodes);
 
         // FIRE button: highlighted while held
         float[] fire = fireButtonRect();
@@ -1949,9 +2043,41 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 (fire[1] + fire[3]) / 2f + fireText.getTextSize() / 3f, fireText);
         fireText.setTextSize(firePressed ? 42f : 48f);
 
-        if (paused) {
+        if (statMenuOpen) {
+            drawStatMenu(canvas);
+        } else if (paused) {
             drawPauseOverlay(canvas);
         }
+    }
+
+    // Stat menu: 3 random stats to spend a Stat Code on, plus CLOSE
+    private void drawStatMenu(Canvas canvas) {
+        canvas.drawRect(0, 0, getWidth(), getHeight(), dimPaint);
+        float[] p = statMenuPanelRect();
+        canvas.drawRoundRect(p[0], p[1], p[2], p[3], 24f, 24f, shopPanelPaint);
+        canvas.drawRoundRect(p[0], p[1], p[2], p[3], 24f, 24f, shopBorderPaint);
+
+        drawCenteredText(canvas, "STAT UPGRADE", p[1] + 80f, titlePaint(56f));
+        smallText.setTextSize(34f);
+        drawCenteredText(canvas, "Stat Codes: " + statCodes + "   Cost: " + STAT_CODE_COST, p[1] + 130f, smallText);
+
+        int bonusPct = Math.round(RUN_STAT_BONUS * 100f);
+        for (int i = 0; i < STAT_OFFER_COUNT; i++) {
+            float[] r = statOfferRect(i);
+            int stat = statOffers[i];
+            boolean pressed = pressedAt(r);
+            canvas.drawRoundRect(r[0], r[1], r[2], r[3], 16f, 16f, pressed ? buttonPressedPaint : buttonPaint);
+
+            textPaint.setTextSize(40f);
+            canvas.drawText(RUN_STAT_NAMES[stat].toUpperCase(Locale.US), r[0] + 30f, r[1] + 52f, textPaint);
+            textPaint.setTextSize(42f);
+
+            int now = runStatStacks[stat] * bonusPct;
+            smallText.setTextSize(28f);
+            canvas.drawText("Now +" + now + "%   ->   +" + (now + bonusPct) + "%", r[0] + 30f, r[1] + 92f, smallText);
+        }
+
+        drawButton(canvas, statCloseRect(), "CLOSE");
     }
 
     // White triangle just outside the character, pointing the way it is aiming
@@ -2294,7 +2420,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
         String status;
         if (bossAlive) {
-            status = "MAIN BOSS ALIVE";
+            status = aliveMainBossName().toUpperCase(Locale.US) + " ALIVE";
             smallText.setColor(Color.parseColor("#FFB74D"));
         } else if (miniBossAlive) {
             status = "MINI-BOSS ALIVE";
@@ -2448,7 +2574,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         float top = shopPanelRect()[1];
         drawCenteredText(canvas, "CHARACTER", top + 70f, titlePaint(72f));
         textPaint.setTextSize(34f);
-        drawCenteredText(canvas, "Code Bits: " + codeBits, top + 115f, textPaint);
+        drawCenteredText(canvas, "Code Bits: " + codeBits + "   Stat Codes: " + statCodes, top + 115f, textPaint);
         textPaint.setTextSize(42f);
 
         drawUpgradeList(canvas);
@@ -2466,7 +2592,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         textPaint.setTextSize(48f);
         drawCenteredText(canvas, "UPGRADE SHOP", top + 70f, textPaint);
         textPaint.setTextSize(34f);
-        drawCenteredText(canvas, "Code Bits: " + codeBits, top + 115f, textPaint);
+        drawCenteredText(canvas, "Code Bits: " + codeBits + "   Stat Codes: " + statCodes, top + 115f, textPaint);
         smallText.setTextSize(28f);
         drawCenteredText(canvas, "Last round kills: " + roundKills + "   Best: " + highscore, top + 160f, smallText);
         textPaint.setTextSize(42f);
@@ -2581,7 +2707,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     // ===== Inner classes =====
     public static class Enemy {
-        public String name = "";                  // bosses only, e.g. "Boss II"
+        public String name = "";                  // bosses only, e.g. "Healer Boss"
         public static final int TYPE_NORMAL = 0;
         public static final int TYPE_MINI_BOSS = 1;
         public static final int TYPE_BOSS = 2;
@@ -2592,7 +2718,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         public final float radius;
         public float speed;               // the Colossus changes this as its health drops; the Healer stays at 0
         public final float baseSpeed;
-        public int level = 0;             // main bosses: boss number (I = 1, II = 2, ...)
+        public int level = 0;             // main bosses: boss number this round (1, 2, ...), sets its strength
         public int variant = 0;           // main bosses: 0 = Toxic, 1 = Healer, 2 = Colossus
         public float abilityTimer = 0f;   // seconds until the next ability step
         public float shield = 0f;         // Colossus: absorbs hits before health

@@ -47,7 +47,7 @@ is already newer than the latest release, it reports "Already up to date".
 | Mini Boss  | Every 30s    | Purple, larger | Must be killed to allow a real Boss        |
 | Boss       | Every 60s    | Orange, big    | Only spawns if previous Mini Boss was killed. Otherwise another Mini Boss spawns |
 
-Main Bosses come in three variants, cycling by number (I Toxic, II Healer, III Colossus, IV Toxic, ...).
+Main Bosses come in three variants, cycling in order (Toxic Boss, Healer Boss, Colossus Boss, Toxic Boss, ...).
 All Main Bosses are buffed: +50% health and contact damage, and their poison and heal are 50% stronger.
 The numbers in the table below include the buff.
 
