@@ -59,6 +59,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final int CRIT_DAMAGE_MAX_LEVEL = 10;
     private static final float CRIT_DAMAGE_BASE = 2f;        // x2 damage on a crit at level 0
     private static final float CRIT_DAMAGE_PER_LEVEL = 1f;   // +x1 per level, so level 10 = x12
+    // Crit chance above 100% spills into super crit, and super crit above 100% spills into hyper crit.
+    // Each tier caps at a 100% roll. Super and hyper multiply the final damage after all other modifiers.
+    private static final float SUPER_CRIT_MULTIPLIER = 2f;
+    private static final float HYPER_CRIT_MULTIPLIER = 3f;
 
     // ===== Run-only drops: cleared when the run ends =====
     private static final float RUN_STAT_BONUS = 0.25f;        // +25% per Stat Code spent on a stat
@@ -69,8 +73,18 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final int RUN_STAT_PROJ_SPEED = 2;
     private static final int RUN_STAT_MAX_HEALTH = 3;
     private static final int RUN_STAT_MAX_SHIELD = 4;
-    private static final int RUN_STAT_COUNT = 5;
-    private static final String[] RUN_STAT_NAMES = {"Attack", "Attack Speed", "Projectile Speed", "Max Health", "Max Shield"};
+    private static final int RUN_STAT_MOVE_SPEED = 5;
+    private static final int RUN_STAT_CRIT_CHANCE = 6;
+    private static final int RUN_STAT_CRIT_DAMAGE = 7;
+    private static final int RUN_STAT_SHIELD_REGEN = 8;
+    private static final int RUN_STAT_REGEN_DELAY = 9;
+    private static final int RUN_STAT_HEALTH_REGEN = 10;
+    private static final int RUN_STAT_GREED = 11;
+    // Every character stat except Dmg multiplier can be bought with Stat Codes
+    private static final int RUN_STAT_COUNT = 12;
+    private static final String[] RUN_STAT_NAMES = {"Attack", "Attack Speed", "Projectile Speed", "Max Health",
+            "Max Shield", "Turn Speed", "Crit Chance", "Crit Damage", "Shield Regen", "Regen Delay",
+            "Health Regen", "Greed"};
     private static final int LEG_BOUNCE = 0;
     private static final int LEG_PIERCE = 1;
     private static final int LEG_SPLITTER = 2;
@@ -113,7 +127,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     public float shieldRegenDelay = 3.0f;
     public float healthRegen = 0f;          // per second (shown per minute in the shop)
     public float movementSpeed = BASE_MOVEMENT_SPEED;
-    public float critChance = 0f;           // 0..1; +1% per crit-chance level
+    public float critChance = 0f;           // total crit value: +1% per crit-chance level, can exceed 1 (1 = 100%)
     public float critDamage = CRIT_DAMAGE_BASE;
     public float greedMultiplier = 1f;      // Code Bits earned per kill (x1.5 per level)
 
@@ -205,7 +219,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             "Hold FIRE to shoot and let go to stop. Hold, then swipe up to lock AUTO. Tap FIRE to unlock. Try it below:",
             "Enemies drop Code Bits. Spend them in the upgrade shop after each death. Hold an upgrade to keep buying it. RESET in CHARACTER refunds everything.",
             "Mini-Bosses come every 30 seconds. Kill one to unlock the next Boss, which comes every 60 seconds. Bosses are Toxic (poison), Healer (heals nearby enemies) or Colossus (shielded, faster as it loses health).",
-            "Each Mini-Boss you kill with your shots drops 1 Stat Code. Tap STAT during a run to spend one: pick 1 of 3 random stats (Attack, Attack Speed, Projectile Speed, Max Health or Max Shield). Each stack adds +25%. Stat Codes and these stat boosts are lost when you die.",
+            "Each Mini-Boss you kill with your shots drops 1 Stat Code. Tap STAT during a run to spend one: pick 1 of 3 random character stats (all except Dmg multiplier). Each stack adds +25%. Stat Codes and these stat boosts are lost when you die.",
             "Each Boss kill gives a random Legendary for the run. Bounce: shots bounce off the edges. Pierce: shots pass through enemies. Splitter: extra streams fire around you. Pairs unlock synergies.",
             "Kills and crits build the Dmg multiplier once it is unlocked in the shop. Taking damage resets it. Crit Chance and Crit Damage are upgrades in the shop too.",
             "Tap MENU at the bottom left to pause. Leaving to the menu saves your run, and CONTINUE RUN picks it up. Only a death ends a run. Replay this tutorial from SETTINGS."
@@ -403,9 +417,18 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         projectileSpeed    *= runBonus(RUN_STAT_PROJ_SPEED);
         maxHealth          *= runBonus(RUN_STAT_MAX_HEALTH);
         maxShield          *= runBonus(RUN_STAT_MAX_SHIELD);
+        movementSpeed      *= runBonus(RUN_STAT_MOVE_SPEED);
+        shieldRegen        *= runBonus(RUN_STAT_SHIELD_REGEN);
+        shieldRegenDelay   /= runBonus(RUN_STAT_REGEN_DELAY);   // a bonus shortens the delay
+        critDamage         *= runBonus(RUN_STAT_CRIT_DAMAGE);
+        greedMultiplier    *= runBonus(RUN_STAT_GREED);
+        // Crit chance: each stack adds +25 percentage points. Values above 100% become super and hyper crit.
+        critChance         += RUN_STAT_BONUS * runStatStacks[RUN_STAT_CRIT_CHANCE];
         // Starts at 0; first upgrade gives 1 HP/min, then ×1.5 per level like the other stats.
         // Stored per second for the update loop (÷60).
         healthRegen         = healthRegenLevel == 0 ? 0f : (float) (Math.pow(1.5, healthRegenLevel - 1) / 60.0);
+        // Run stat: each stack adds 1 HP/min (flat, since the base is 0)
+        healthRegen        += runStatStacks[RUN_STAT_HEALTH_REGEN] / 60f;
 
         currentHealth = maxHealth;
         currentShield = maxShield;
@@ -1346,11 +1369,14 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             if (hit != null) {
                 // A shield pool (Colossus) takes the hit before health does
                 float hitDamage = attackDamage * damageMultiplier;
-                if (random.nextFloat() < critChance) {
+                if (random.nextFloat() < critRate()) {
                     hitDamage *= critDamage;
                     // Crits feed the combo, like kills do (only once the multiplier is unlocked)
                     if (multiplierUnlocked) damageMultiplier += CRIT_MULTI_STEP;
                 }
+                // Super and hyper crits apply after every other damage modifier
+                if (random.nextFloat() < superCritRate()) hitDamage *= SUPER_CRIT_MULTIPLIER;
+                if (random.nextFloat() < hyperCritRate()) hitDamage *= HYPER_CRIT_MULTIPLIER;
                 if (hit.shield > 0f) {
                     float absorbed = Math.min(hit.shield, hitDamage);
                     hit.shield -= absorbed;
@@ -1505,7 +1531,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             aimDirY = (float) Math.sin(aimAngle);
 
             JSONArray stats = o.getJSONArray("runStats");
-            for (int i = 0; i < RUN_STAT_COUNT; i++) runStatStacks[i] = stats.getInt(i);
+            // Saves from before the stat pool grew hold only the first 5 stats; the rest stay at 0
+            for (int i = 0; i < Math.min(RUN_STAT_COUNT, stats.length()); i++) runStatStacks[i] = stats.getInt(i);
             JSONArray legs = o.getJSONArray("legendary");
             for (int i = 0; i < LEG_COUNT; i++) legendaryStacks[i] = legs.getInt(i);
 
@@ -1565,6 +1592,28 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         return 1f + RUN_STAT_BONUS * runStatStacks[stat];
     }
 
+    // Crit tiers, from the total crit chance (which may be above 100%)
+    private float critRate() { return clamp01(critChance); }
+    private float superCritRate() { return clamp01(critChance - 1f); }
+    private float hyperCritRate() { return clamp01(critChance - 2f); }
+
+    private static float clamp01(float v) {
+        return Math.max(0f, Math.min(1f, v));
+    }
+
+    // Short label for a run stat's current total, e.g. "+50%", "-33%" (regen delay), "+2 HP/min"
+    private String runStatEffect(int stat, int stacks) {
+        switch (stat) {
+            case RUN_STAT_REGEN_DELAY:
+                if (stacks == 0) return "+0%";
+                return "-" + Math.round((1f - 1f / (1f + RUN_STAT_BONUS * stacks)) * 100f) + "%";
+            case RUN_STAT_HEALTH_REGEN:
+                return "+" + stacks + " HP/min";
+            default:
+                return "+" + Math.round(RUN_STAT_BONUS * stacks * 100f) + "%";
+        }
+    }
+
     // Mini-Boss drop: exactly one Stat Code, only when the player's shot kills it
     private void grantStatCode() {
         statCodes++;
@@ -1613,7 +1662,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         applyUpgrades();
         currentHealth = maxHealth * healthFraction;
         currentShield = maxShield * shieldFraction;
-        showBanner("+" + Math.round(RUN_STAT_BONUS * 100f) + "% " + RUN_STAT_NAMES[stat]);
+        showBanner(RUN_STAT_NAMES[stat] + " " + runStatEffect(stat, 1));
     }
 
     // Main Boss drop: one random legendary for the rest of the run
@@ -1669,8 +1718,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         }
         for (int i = 0; i < RUN_STAT_COUNT; i++) {
             if (runStatStacks[i] > 0) {
-                sb.append("+").append(Math.round(runStatStacks[i] * RUN_STAT_BONUS * 100f))
-                  .append("% ").append(RUN_STAT_NAMES[i]).append("   ");
+                sb.append(runStatEffect(i, runStatStacks[i])).append(" ").append(RUN_STAT_NAMES[i]).append("   ");
             }
         }
         if (sb.length() > 0) {
@@ -2061,7 +2109,6 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         smallText.setTextSize(34f);
         drawCenteredText(canvas, "Stat Codes: " + statCodes + "   Cost: " + STAT_CODE_COST, p[1] + 130f, smallText);
 
-        int bonusPct = Math.round(RUN_STAT_BONUS * 100f);
         for (int i = 0; i < STAT_OFFER_COUNT; i++) {
             float[] r = statOfferRect(i);
             int stat = statOffers[i];
@@ -2072,9 +2119,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             canvas.drawText(RUN_STAT_NAMES[stat].toUpperCase(Locale.US), r[0] + 30f, r[1] + 52f, textPaint);
             textPaint.setTextSize(42f);
 
-            int now = runStatStacks[stat] * bonusPct;
             smallText.setTextSize(28f);
-            canvas.drawText("Now +" + now + "%   ->   +" + (now + bonusPct) + "%", r[0] + 30f, r[1] + 92f, smallText);
+            canvas.drawText("Now " + runStatEffect(stat, runStatStacks[stat]) + "   ->   "
+                    + runStatEffect(stat, runStatStacks[stat] + 1), r[0] + 30f, r[1] + 92f, smallText);
         }
 
         drawButton(canvas, statCloseRect(), "CLOSE");
@@ -2500,7 +2547,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 "DMG: " + (int) attackDamage,
                 String.format("APS: %.1f", attackSpeed),
                 "Turn speed: " + Math.round(movementSpeed / playerRadius * 180f / Math.PI) + " deg/s",
-                String.format("Crit chance: %d%%", critChanceLevel),
+                String.format("Crit chance: %d%%", Math.round(critChance * 100f)),
                 String.format("Crit damage: x%.1f", critDamage),
         };
         String[] charRight = {
@@ -2510,6 +2557,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 "Projectile speed: " + (int) projectileSpeed,
                 "Dmg multiplier: " + (multiplierUnlocked ? "Unlocked" : "Locked"),
                 String.format("Greed: x%.2f Code Bits/kill", greedMultiplier),
+                String.format("Super crit: %d%%", Math.round(superCritRate() * 100f)),
+                String.format("Hyper crit: %d%%", Math.round(hyperCritRate() * 100f)),
         };
 
         // Fit every stat on screen: one card per stat, scaled down only when the screen is short.
