@@ -20,6 +20,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Random;
 
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
 public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     private GameThread thread;
@@ -50,9 +54,31 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final int MULTIPLIER_ROW = 12;
     private static final int CRIT_CHANCE_ROW = 10;
     private static final int CRIT_DAMAGE_ROW = 11;
-    private static final int CRIT_MAX_LEVEL = 100;
+    private static final int CRIT_CHANCE_MAX_LEVEL = 100;
+    private static final int CRIT_DAMAGE_MAX_LEVEL = 10;
     private static final float CRIT_DAMAGE_BASE = 2f;        // x2 damage on a crit at level 0
-    private static final float CRIT_DAMAGE_PER_LEVEL = 0.1f;
+    private static final float CRIT_DAMAGE_PER_LEVEL = 1f;   // +x1 per level, so level 10 = x12
+
+    // ===== Run-only drops: cleared when the run ends =====
+    private static final float RUN_STAT_BONUS = 0.25f;        // +25% per Mini-Boss stat drop
+    private static final int RUN_STAT_ATTACK = 0;
+    private static final int RUN_STAT_ATTACK_SPEED = 1;
+    private static final int RUN_STAT_PROJ_SPEED = 2;
+    private static final int RUN_STAT_MAX_HEALTH = 3;
+    private static final int RUN_STAT_MAX_SHIELD = 4;
+    private static final int RUN_STAT_COUNT = 5;
+    private static final String[] RUN_STAT_NAMES = {"Attack", "Attack Speed", "Projectile Speed", "Max Health", "Max Shield"};
+    private static final int LEG_BOUNCE = 0;
+    private static final int LEG_PIERCE = 1;
+    private static final int LEG_SPLITTER = 2;
+    private static final int LEG_COUNT = 3;
+    private static final String[] LEG_NAMES = {"Bounce", "Pierce", "Splitter"};
+    private static final float BANNER_TIME = 2.5f;
+
+    // A run in progress is saved here (seconds of game time between periodic saves)
+    private static final String RUN_SAVE_KEY = "codebits_run";
+    private static final float RUN_SAVE_INTERVAL = 5f;
+    private float lastRunSaveTime = 0f;
     private static final float ROW_HEIGHT = 72f;
     private static final float ROW_GAP = 8f;
     private static final int GREED_ROW = 9;
@@ -237,6 +263,11 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private boolean bossAlive = false;
 
     private final List<Projectile> projectiles = new ArrayList<>();
+    private final int[] runStatStacks = new int[RUN_STAT_COUNT];   // Mini-Boss drops this run
+    private final int[] legendaryStacks = new int[LEG_COUNT];      // Main Boss drops this run
+    private String bannerText = "";
+    private float bannerTimer = 0f;
+    private final Paint bannerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final List<Enemy> enemies = new ArrayList<>();
     private final Random random = new Random();
 
@@ -327,6 +358,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
         loadUpgrades();
         applyUpgrades();
+        loadRun();
     }
 
     private void applyUpgrades() {
@@ -341,6 +373,12 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         greedMultiplier     = (float) Math.pow(1.5, greedLevel);
         critChance          = critChanceLevel / 100f;
         critDamage          = CRIT_DAMAGE_BASE + CRIT_DAMAGE_PER_LEVEL * critDamageLevel;
+        // Run-only Mini-Boss drops scale the base stats (they are zero outside a run)
+        attackDamage       *= runBonus(RUN_STAT_ATTACK);
+        attackSpeed        *= runBonus(RUN_STAT_ATTACK_SPEED);
+        projectileSpeed    *= runBonus(RUN_STAT_PROJ_SPEED);
+        maxHealth          *= runBonus(RUN_STAT_MAX_HEALTH);
+        maxShield          *= runBonus(RUN_STAT_MAX_SHIELD);
         // Starts at 0; first upgrade gives 1 HP/min, then ×1.5 per level like the other stats.
         // Stored per second for the update loop (÷60).
         healthRegen         = healthRegenLevel == 0 ? 0f : (float) (Math.pow(1.5, healthRegenLevel - 1) / 60.0);
@@ -362,7 +400,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         movementSpeedLevel      = prefs.getInt("movementSpeedLevel", 0);
         greedLevel              = prefs.getInt("greedLevel", 0);
         critChanceLevel         = prefs.getInt("critChanceLevel", 0);
-        critDamageLevel         = prefs.getInt("critDamageLevel", 0);
+        // Saves from v8 allowed up to 100; crit damage now caps at 10
+        critDamageLevel         = Math.min(CRIT_DAMAGE_MAX_LEVEL, prefs.getInt("critDamageLevel", 0));
         codeBits               = prefs.getInt("codeBits", 100); // new saves start with 100 Code Bits
         vibrationEnabled        = prefs.getBoolean("vibrationEnabled", true);
         multiplierUnlocked      = prefs.getBoolean("multiplierUnlocked", false);
@@ -455,6 +494,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             paused = true;
         }
         saveUpgrades();
+        saveRun();
     }
 
     @Override
@@ -662,7 +702,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private void handleMenuClick(float x, float y) {
         if (inside(startButtonRect(), x, y)) {
             showMenu = false;
-            restartRun();
+            // A run in progress carries on where it was. Only a death ends it.
+            if (!runInProgress()) restartRun();
         } else if (inside(settingsButtonRect(), x, y)) {
             showSettings = true;
         } else if (inside(statsButtonRect(), x, y)) {
@@ -733,7 +774,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         } else if (inside(pauseSettingsRect(), x, y)) {
             showSettings = true;
         } else if (inside(pauseMainMenuRect(), x, y)) {
-            endRound();
+            // Leaving to the menu keeps the run: it is saved and resumed with CONTINUE RUN
+            saveRun();
             paused = false;
             isGameOver = false;
             showUpgradeScreen = false;
@@ -845,7 +887,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     // Highest level a row can reach: crit rows go to 100, everything else to 10
     private int maxLevel(int row) {
-        return row == CRIT_CHANCE_ROW || row == CRIT_DAMAGE_ROW ? CRIT_MAX_LEVEL : 10;
+        if (row == CRIT_CHANCE_ROW) return CRIT_CHANCE_MAX_LEVEL;
+        if (row == CRIT_DAMAGE_ROW) return CRIT_DAMAGE_MAX_LEVEL;
+        return 10;
     }
 
     // Greed costs GREED_COST_MULTIPLIER times the normal price for the same level
@@ -959,6 +1003,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         roundBossKills = 0;
         mainBossSpawnCount = 0;
         damageMultiplier = 1f;
+        clearRunDrops();
 
         // Reset boss timers
         nextMiniBossTime = 30f;
@@ -973,6 +1018,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
         // The first round a character plays starts with the tutorial
         if (!tutorialSeen) startTutorial(false);
+        saveRun();
     }
 
     // Records a round's time, longest round, and highscore. Runs once per round, when it
@@ -980,6 +1026,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private void endRound() {
         if (!roundActive) return;
         roundActive = false;
+        clearRunDrops();
+        clearSavedRun();   // a death is the only thing that ends a saved run
         totalRoundTime += gameTime;
         if (gameTime > longestRound) longestRound = gameTime;
         if (roundKills > highscore) highscore = roundKills;
@@ -1016,6 +1064,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         if (showMenu || isGameOver || showUpgradeScreen || paused || tutorialActive) return;
 
         gameTime += deltaTime;
+        if (bannerTimer > 0f) bannerTimer -= deltaTime;
+        if (gameTime - lastRunSaveTime >= RUN_SAVE_INTERVAL) saveRun();
         long now = System.currentTimeMillis(); // only used for vibration throttling
 
         // ===== Shield Regeneration (with delay) =====
@@ -1160,12 +1210,26 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         float attackInterval = 1f / attackSpeed;
         if (firePressed && gameTime - lastAttackGameTime >= attackInterval) {
             float speed = projectileSpeed;
-            projectiles.add(new Projectile(
-                    playerX, playerY,
-                    aimDirX * speed,
-                    aimDirY * speed,
-                    aimAt
-            ));
+            // Splitter: one stream plus one per splitter stack, spaced evenly around the player.
+            // The first stream keeps the aim direction.
+            int streams = 1 + legendaryStacks[LEG_SPLITTER];
+            for (int i = 0; i < streams; i++) {
+                float a = aimAngle + i * (float) (2.0 * Math.PI / streams);
+                Projectile shot = new Projectile(
+                        playerX, playerY,
+                        (float) Math.cos(a) * speed,
+                        (float) Math.sin(a) * speed,
+                        aimAt
+                );
+                shot.bouncesLeft = legendaryStacks[LEG_BOUNCE];
+                shot.piercesLeft = legendaryStacks[LEG_PIERCE];
+                // Synergies on the extra splitter streams: Crossfire (+1 bounce) and Barrage (+1 pierce)
+                if (i > 0) {
+                    if (legendaryStacks[LEG_BOUNCE] > 0) shot.bouncesLeft++;
+                    if (legendaryStacks[LEG_PIERCE] > 0) shot.piercesLeft++;
+                }
+                projectiles.add(shot);
+            }
             lastAttackGameTime = gameTime;
             vibrateOnShot(now);
         }
@@ -1186,7 +1250,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             float bestT = Float.MAX_VALUE;
             for (Enemy e : enemies) {
                 float t = segmentHitT(startX, startY, p.x, p.y, e.x, e.y, e.radius + PROJECTILE_RADIUS);
-                if (t >= 0f && t < bestT) {
+                // Pierce: an enemy this shot already passed through cannot be hit again
+                if (t >= 0f && t < bestT && !p.struck.contains(e)) {
                     bestT = t;
                     hit = e;
                 }
@@ -1206,14 +1271,22 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                     hitDamage -= absorbed;
                 }
                 hit.health -= hitDamage;
-                projIt.remove();
+                p.struck.add(hit);
+                // Pierce: the shot keeps flying until its pierce stacks are used up
+                if (p.piercesLeft > 0) {
+                    p.piercesLeft--;
+                } else {
+                    projIt.remove();
+                }
                 if (hit.health <= 0) {
                     // Successfully killed
                     if (hit.type == Enemy.TYPE_MINI_BOSS) {
                         miniBossAlive = false;
                         lastMiniBossKilled = true;
+                        grantRandomStat();
                     } else if (hit.type == Enemy.TYPE_BOSS) {
                         bossAlive = false;
+                        grantLegendary(random.nextInt(LEG_COUNT));
                     }
                     enemies.remove(hit);
                     codeBits += Math.round(hit.reward * greedMultiplier);
@@ -1237,9 +1310,264 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                         }
                     }
                 }
+            } else if (p.bouncesLeft > 0 && bounceOffEdge(p)) {
+                // Bounce: reflected back onto the screen, costs one bounce stack
+                p.bouncesLeft--;
+                // Ricochet (Bounce + Pierce): a bounce clears the shot's memory, so it can hit enemies again
+                if (legendaryStacks[LEG_BOUNCE] > 0 && legendaryStacks[LEG_PIERCE] > 0) p.struck.clear();
             } else if (p.x < -50 || p.x > getWidth() + 50 || p.y < -50 || p.y > getHeight() + 50) {
                 projIt.remove();
             }
+        }
+    }
+
+    // ===== Run save: a run in progress survives closing the app. Only a death ends it. =====
+    private boolean runInProgress() {
+        return roundActive && !isGameOver;
+    }
+
+    private void clearSavedRun() {
+        getContext().getSharedPreferences("codebits_save", Context.MODE_PRIVATE)
+                .edit().remove(RUN_SAVE_KEY).apply();
+    }
+
+    private void saveRun() {
+        if (!roundActive) return;
+        try {
+            JSONObject o = new JSONObject();
+            o.put("gameTime", gameTime);
+            o.put("currentHealth", currentHealth);
+            o.put("currentShield", currentShield);
+            o.put("lastDamageGameTime", lastDamageGameTime);
+            o.put("lastAttackGameTime", lastAttackGameTime);
+            o.put("roundKills", roundKills);
+            o.put("roundMiniBossKills", roundMiniBossKills);
+            o.put("roundBossKills", roundBossKills);
+            o.put("mainBossSpawnCount", mainBossSpawnCount);
+            o.put("damageMultiplier", damageMultiplier);
+            o.put("nextMiniBossTime", nextMiniBossTime);
+            o.put("nextBossTime", nextBossTime);
+            o.put("lastMiniBossKilled", lastMiniBossKilled);
+            o.put("miniBossAlive", miniBossAlive);
+            o.put("bossAlive", bossAlive);
+            o.put("poisonWarnLeft", poisonWarnLeft);
+            o.put("poisonWarnLevel", poisonWarnLevel);
+            o.put("poisonLeft", poisonLeft);
+            o.put("poisonDps", poisonDps);
+            o.put("aimAngle", aimAngle);
+
+            JSONArray stats = new JSONArray();
+            for (int v : runStatStacks) stats.put(v);
+            o.put("runStats", stats);
+            JSONArray legs = new JSONArray();
+            for (int v : legendaryStacks) legs.put(v);
+            o.put("legendary", legs);
+
+            JSONArray list = new JSONArray();
+            for (Enemy e : enemies) {
+                JSONObject eo = new JSONObject();
+                eo.put("x", e.x);
+                eo.put("y", e.y);
+                eo.put("radius", e.radius);
+                eo.put("baseSpeed", e.baseSpeed);
+                eo.put("speed", e.speed);
+                eo.put("health", e.health);
+                eo.put("maxHealth", e.maxHealth);
+                eo.put("damage", e.damage);
+                eo.put("reward", e.reward);
+                eo.put("type", e.type);
+                eo.put("name", e.name);
+                eo.put("level", e.level);
+                eo.put("variant", e.variant);
+                eo.put("abilityTimer", e.abilityTimer);
+                eo.put("shield", e.shield);
+                eo.put("maxShield", e.maxShield);
+                list.put(eo);
+            }
+            o.put("enemies", list);
+
+            getContext().getSharedPreferences("codebits_save", Context.MODE_PRIVATE)
+                    .edit().putString(RUN_SAVE_KEY, o.toString()).apply();
+            lastRunSaveTime = gameTime;
+        } catch (JSONException ex) {
+            // Could not save this time; the run itself carries on
+        }
+    }
+
+    // Restores a saved run on launch. It waits in the menu as CONTINUE RUN.
+    private void loadRun() {
+        String raw = getContext().getSharedPreferences("codebits_save", Context.MODE_PRIVATE)
+                .getString(RUN_SAVE_KEY, null);
+        if (raw == null) return;
+        try {
+            JSONObject o = new JSONObject(raw);
+            gameTime = (float) o.getDouble("gameTime");
+            lastDamageGameTime = (float) o.getDouble("lastDamageGameTime");
+            lastAttackGameTime = (float) o.getDouble("lastAttackGameTime");
+            roundKills = o.getInt("roundKills");
+            roundMiniBossKills = o.getInt("roundMiniBossKills");
+            roundBossKills = o.getInt("roundBossKills");
+            mainBossSpawnCount = o.getInt("mainBossSpawnCount");
+            damageMultiplier = (float) o.getDouble("damageMultiplier");
+            nextMiniBossTime = (float) o.getDouble("nextMiniBossTime");
+            nextBossTime = (float) o.getDouble("nextBossTime");
+            lastMiniBossKilled = o.getBoolean("lastMiniBossKilled");
+            miniBossAlive = o.getBoolean("miniBossAlive");
+            bossAlive = o.getBoolean("bossAlive");
+            poisonWarnLeft = (float) o.getDouble("poisonWarnLeft");
+            poisonWarnLevel = o.getInt("poisonWarnLevel");
+            poisonLeft = (float) o.getDouble("poisonLeft");
+            poisonDps = (float) o.getDouble("poisonDps");
+            aimAngle = (float) o.getDouble("aimAngle");
+            aimDirX = (float) Math.cos(aimAngle);
+            aimDirY = (float) Math.sin(aimAngle);
+
+            JSONArray stats = o.getJSONArray("runStats");
+            for (int i = 0; i < RUN_STAT_COUNT; i++) runStatStacks[i] = stats.getInt(i);
+            JSONArray legs = o.getJSONArray("legendary");
+            for (int i = 0; i < LEG_COUNT; i++) legendaryStacks[i] = legs.getInt(i);
+
+            // Rebuild the stats with the run drops in place, then restore health and shield
+            applyUpgrades();
+            currentHealth = (float) o.getDouble("currentHealth");
+            currentShield = (float) o.getDouble("currentShield");
+
+            enemies.clear();
+            JSONArray list = o.getJSONArray("enemies");
+            for (int i = 0; i < list.length(); i++) {
+                JSONObject eo = list.getJSONObject(i);
+                Enemy e = new Enemy(
+                        (float) eo.getDouble("x"), (float) eo.getDouble("y"),
+                        (float) eo.getDouble("radius"), (float) eo.getDouble("baseSpeed"),
+                        (float) eo.getDouble("health"), (float) eo.getDouble("maxHealth"),
+                        (float) eo.getDouble("damage"), eo.getInt("reward"), eo.getInt("type"));
+                e.speed = (float) eo.getDouble("speed");
+                e.name = eo.getString("name");
+                e.level = eo.getInt("level");
+                e.variant = eo.getInt("variant");
+                e.abilityTimer = (float) eo.getDouble("abilityTimer");
+                e.shield = (float) eo.getDouble("shield");
+                e.maxShield = (float) eo.getDouble("maxShield");
+                enemies.add(e);
+            }
+
+            roundActive = true;
+            isGameOver = false;
+            showUpgradeScreen = false;
+            paused = false;
+            lastRunSaveTime = gameTime;
+        } catch (JSONException ex) {
+            // Unreadable save: drop it rather than crash on launch
+            enemies.clear();
+            clearRunDrops();
+            clearSavedRun();
+        }
+    }
+
+    // Synergies between legendaries. Each one needs both of its legendaries.
+    private String synergyList() {
+        int b = legendaryStacks[LEG_BOUNCE];
+        int pc = legendaryStacks[LEG_PIERCE];
+        int sp = legendaryStacks[LEG_SPLITTER];
+        StringBuilder s = new StringBuilder();
+        if (b > 0 && pc > 0) s.append("Ricochet  ");
+        if (b > 0 && sp > 0) s.append("Crossfire  ");
+        if (pc > 0 && sp > 0) s.append("Barrage  ");
+        return s.toString().trim();
+    }
+
+    // Run-only stat multiplier: +25% per stack
+    private float runBonus(int stat) {
+        return 1f + RUN_STAT_BONUS * runStatStacks[stat];
+    }
+
+    // Mini-Boss drop: one random stat boost for the rest of the run
+    private void grantRandomStat() {
+        int stat = random.nextInt(RUN_STAT_COUNT);
+        runStatStacks[stat]++;
+        // Keep the current health and shield fractions when the maxima go up
+        float healthFraction = maxHealth > 0f ? currentHealth / maxHealth : 1f;
+        float shieldFraction = maxShield > 0f ? currentShield / maxShield : 1f;
+        applyUpgrades();
+        currentHealth = maxHealth * healthFraction;
+        currentShield = maxShield * shieldFraction;
+        showBanner("+" + Math.round(RUN_STAT_BONUS * 100f) + "% " + RUN_STAT_NAMES[stat]);
+    }
+
+    // Main Boss drop: one random legendary for the rest of the run
+    private void grantLegendary(int which) {
+        legendaryStacks[which]++;
+        showBanner("LEGENDARY " + LEG_NAMES[which] + " x" + legendaryStacks[which]);
+    }
+
+    // Run ends: drops are removed and the base stats come back
+    private void clearRunDrops() {
+        for (int i = 0; i < RUN_STAT_COUNT; i++) runStatStacks[i] = 0;
+        for (int i = 0; i < LEG_COUNT; i++) legendaryStacks[i] = 0;
+        bannerTimer = 0f;
+        applyUpgrades();
+    }
+
+    private void showBanner(String text) {
+        bannerText = text;
+        bannerTimer = BANNER_TIME;
+    }
+
+    // Reflects a shot that has crossed a screen edge back inside. Returns true if it bounced.
+    private boolean bounceOffEdge(Projectile p) {
+        boolean bounced = false;
+        float w = getWidth();
+        float h = getHeight();
+        if (p.x < 0f && p.vx < 0f) {
+            p.x = -p.x;
+            p.vx = -p.vx;
+            bounced = true;
+        } else if (p.x > w && p.vx > 0f) {
+            p.x = 2f * w - p.x;
+            p.vx = -p.vx;
+            bounced = true;
+        }
+        if (p.y < 0f && p.vy < 0f) {
+            p.y = -p.y;
+            p.vy = -p.vy;
+            bounced = true;
+        } else if (p.y > h && p.vy > 0f) {
+            p.y = 2f * h - p.y;
+            p.vy = -p.vy;
+            bounced = true;
+        }
+        return bounced;
+    }
+
+    // Shows the run drops under the HUD, plus a short banner when something new drops
+    private void drawRunDrops(Canvas canvas) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < LEG_COUNT; i++) {
+            if (legendaryStacks[i] > 0) sb.append(LEG_NAMES[i]).append(" x").append(legendaryStacks[i]).append("   ");
+        }
+        for (int i = 0; i < RUN_STAT_COUNT; i++) {
+            if (runStatStacks[i] > 0) {
+                sb.append("+").append(Math.round(runStatStacks[i] * RUN_STAT_BONUS * 100f))
+                  .append("% ").append(RUN_STAT_NAMES[i]).append("   ");
+            }
+        }
+        if (sb.length() > 0) {
+            smallText.setTextSize(24f);
+            smallText.setColor(COLOR_TEXT);
+            canvas.drawText(sb.toString().trim(), 32f, 152f, smallText);
+        }
+        String synergies = synergyList();
+        if (!synergies.isEmpty()) {
+            smallText.setTextSize(24f);
+            smallText.setColor(Color.parseColor("#FFB74D"));
+            canvas.drawText("Synergy: " + synergies, 32f, 180f, smallText);
+            smallText.setColor(COLOR_TEXT);
+        }
+        if (bannerTimer > 0f) {
+            bannerPaint.setColor(Color.parseColor("#FFB74D"));
+            bannerPaint.setTextSize(40f);
+            bannerPaint.setFakeBoldText(true);
+            canvas.drawText(bannerText, (getWidth() - bannerPaint.measureText(bannerText)) / 2f, 210f, bannerPaint);
         }
     }
 
@@ -1554,6 +1882,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
         // UI: one compact strip across the top, so the map underneath stays visible
         drawHud(canvas);
+        drawRunDrops(canvas);
 
         // In-round MENU button
         drawButton(canvas, hudMenuRect(), "MENU");
@@ -1622,7 +1951,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         smallText.setTextSize(30f);
         drawCenteredText(canvas, "Survive. Auto-attack. Upgrade.", getHeight() * 0.30f + 60f, smallText);
 
-        drawPrimaryButton(canvas, startButtonRect(), "START GAME");
+        drawPrimaryButton(canvas, startButtonRect(), runInProgress() ? "CONTINUE RUN" : "START GAME");
         drawButton(canvas, settingsButtonRect(), "SETTINGS");
         drawButton(canvas, statsButtonRect(), "STATS");
         drawButton(canvas, characterButtonRect(), "CHARACTER");
@@ -2122,8 +2451,11 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     public static class Projectile {
         public float x, y;
-        public final float vx, vy;
+        public float vx, vy;         // not final: bounces flip the direction
         public final Enemy target;   // enemy this shot was aimed at (used to avoid overkill)
+        public int bouncesLeft = 0;  // Bounce stacks still available for this shot
+        public int piercesLeft = 0;  // Pierce stacks still available for this shot
+        public final List<Enemy> struck = new ArrayList<>();   // enemies already hit by this shot
 
         public Projectile(float x, float y, float vx, float vy, Enemy target) {
             this.x = x;

@@ -54,6 +54,38 @@ Main Bosses come in three variants, cycling by number (I Toxic, II Healer, III C
 - Killing a Mini Boss sets a flag that unlocks the next Boss spawn.
 - If the Mini Boss is still alive (or was not killed) when the Boss timer hits, a second Mini Boss spawns instead.
 
+## Run Drops (removed when the run ends)
+
+Drops last for one run only. They are cleared when the run ends, so the next run starts from base stats.
+
+**Runs are saved.** A run in progress survives closing the app, switching apps, or going to the main menu. The menu button then reads **CONTINUE RUN**. Only a death ends a run. Shots in flight at the moment of closing are not saved.
+
+**Mini-Boss drop:** one random stat boost per kill, +25% per stack.
+
+| Stat              |
+|-------------------|
+| Attack            |
+| Attack Speed      |
+| Projectile Speed  |
+| Max Health        |
+| Max Shield        |
+
+**Main Boss drop:** one random Legendary per kill. Each stacks within the run.
+
+| Legendary | Effect                                                                                  |
+|-----------|-----------------------------------------------------------------------------------------|
+| Bounce    | Shots bounce off the screen edges. Each stack adds one bounce before a shot disappears. |
+| Pierce    | Shots pass through enemies, dealing one hit to each. Each stack adds one more enemy.    |
+| Splitter  | Each volley fires one extra stream per stack, spaced evenly around the player.          |
+
+**Synergies** turn on when both legendaries of a pair are owned:
+
+| Synergy   | Pair              | Effect                                                                 |
+|-----------|-------------------|------------------------------------------------------------------------|
+| Ricochet  | Bounce + Pierce   | A bounce clears the shot's memory, so it can hit enemies it already passed |
+| Crossfire | Bounce + Splitter | Each extra splitter stream gets +1 bounce                              |
+| Barrage   | Pierce + Splitter | Each extra splitter stream gets +1 pierce                              |
+
 ## Upgradable Stats (10 levels each)
 
 | Stat                | Base Value | Effect                                              |
@@ -67,10 +99,10 @@ Main Bosses come in three variants, cycling by number (I Toxic, II Healer, III C
 | Shield Regen Delay  | 3.0 s      | Time after taking damage before shield starts regen |
 | Greed               | 1.0x       | Multiplier on Code Bits earned per kill             |
 | Crit Chance         | 0%         | Chance each hit is a critical hit (+1% per level, max level 100) |
-| Crit Damage         | 2.0x       | Damage multiplier on a critical hit (+0.1x per level, max level 100) |
+| Crit Damage         | 2.0x       | Damage multiplier on a critical hit (+1x per level, max level 10 = 12x) |
 
 - Greed costs 5× the normal upgrade price for the same level
-- Crit Chance and Crit Damage go up to level 100 and use a gentler cost curve
+- Crit Chance goes up to level 100 and Crit Damage up to level 10. Both use a gentler cost curve
 - Each critical hit adds 0.0001 to the damage multiplier (once the multiplier is unlocked)
 - Most stats: higher level = higher value (×1.5 each level)
 - **Regen Delay**: higher level = *shorter* delay (÷1.5 each level)
