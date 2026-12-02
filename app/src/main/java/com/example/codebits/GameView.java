@@ -58,6 +58,17 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final float SHOP_FOOTER_H = 160f;
     private static final float SECTION_HEADER_H = 56f;   // STATS section heading height
 
+    // Menu palette: deep blue base with warm amber for titles, borders and main actions.
+    // Amber and blue sit opposite each other on the colour wheel, so accents stand out on the blue.
+    private static final int COLOR_BG = 0xFF0B1A2E;             // screen background
+    private static final int COLOR_PANEL = 0xFF13294B;           // shop and stats panels
+    private static final int COLOR_BUTTON = 0xFF1F4E8C;          // secondary button
+    private static final int COLOR_BUTTON_PRESSED = 0xFF3A6FB8;  // secondary button while touched
+    private static final int COLOR_ACCENT = 0xFFFFB703;          // amber: titles, borders, primary buttons
+    private static final int COLOR_ACCENT_PRESSED = 0xFFD99A00;  // primary button while touched
+    private static final int COLOR_TEXT = 0xFFFFFFFF;            // text on blue
+    private static final int COLOR_TEXT_ON_ACCENT = 0xFF0B1A2E;  // dark text on amber (about 10:1 contrast)
+
     // Stats
     public float maxHealth = 100f;
     public float maxShield = 50f;
@@ -131,6 +142,14 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private final Paint shopPanelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint shopBorderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint statPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint buttonPressedPaint = new Paint();
+    private final Paint accentPressedPaint = new Paint();
+    private final Paint darkTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+    // Press feedback: where a finger is down on the screen (buttons and shop rows light up)
+    private boolean touchDown = false;
+    private float touchX;
+    private float touchY;
 
     // SETTINGS > UPDATE FROM GITHUB
     private final GitHubUpdater updater;
@@ -199,8 +218,13 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
         barBgPaint.setColor(Color.DKGRAY);
         barFgPaint.setColor(Color.GREEN);
-        buttonPaint.setColor(Color.parseColor("#1B263B"));
-        accentPaint.setColor(Color.parseColor("#00B4D8"));
+        buttonPaint.setColor(COLOR_BUTTON);
+        buttonPressedPaint.setColor(COLOR_BUTTON_PRESSED);
+        accentPaint.setColor(COLOR_ACCENT);
+        accentPressedPaint.setColor(COLOR_ACCENT_PRESSED);
+        darkTextPaint.setColor(COLOR_TEXT_ON_ACCENT);
+        darkTextPaint.setTextSize(48f);
+        darkTextPaint.setTypeface(Typeface.DEFAULT_BOLD);
         dimPaint.setColor(Color.argb(170, 0, 0, 0));
         aimPaint.setColor(Color.parseColor("#FFFFFF"));
         firePressedPaint.setColor(Color.parseColor("#EF5350"));   // shown while FIRE is held
@@ -209,8 +233,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
         dragSlop = 10f * context.getResources().getDisplayMetrics().density;
         updater = new GitHubUpdater(context);
-        shopPanelPaint.setColor(Color.parseColor("#13263A"));
-        shopBorderPaint.setColor(Color.parseColor("#00B4D8"));
+        shopPanelPaint.setColor(COLOR_PANEL);
+        shopBorderPaint.setColor(COLOR_ACCENT);
         shopBorderPaint.setStyle(Paint.Style.STROKE);
         shopBorderPaint.setStrokeWidth(6f);
 
@@ -343,15 +367,22 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         synchronized (getHolder()) {
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
+                    touchDown = true;
+                    touchX = event.getX();
+                    touchY = event.getY();
                     handleTouchDown(event.getX(), event.getY());
                     break;
                 case MotionEvent.ACTION_MOVE:
+                    touchX = event.getX();
+                    touchY = event.getY();
                     handleListDrag(event.getY());
                     break;
                 case MotionEvent.ACTION_UP:
+                    touchDown = false;
                     handleTouchUp(true);
                     break;
                 case MotionEvent.ACTION_CANCEL:
+                    touchDown = false;
                     handleTouchUp(false);
                     break;
             }
@@ -361,6 +392,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     private void handleTouchDown(float x, float y) {
         listDragging = false;
+        listMoved = false;
         if (listScreenActive() && inside(listViewportRect(), x, y)) {
             // Upgrade rows are handled on release so that a drag can scroll without buying
             listDragging = true;
@@ -1192,7 +1224,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     }
 
     public void drawGame(Canvas canvas) {
-        canvas.drawColor(Color.parseColor("#0D1B2A"));
+        canvas.drawColor(COLOR_BG);
 
         if (showMenu) {
             if (showSettings) {
@@ -1287,11 +1319,13 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         float[] fire = fireButtonRect();
         canvas.drawRoundRect(fire[0], fire[1], fire[2], fire[3], 22f, 22f,
                 firePressed ? firePressedPaint : accentPaint);
-        textPaint.setTextSize(48f);
+        // Amber when idle (dark text), red while held (white text)
+        Paint fireText = firePressed ? textPaint : darkTextPaint;
+        fireText.setTextSize(48f);
         String fireLabel = autoFire ? "AUTO" : "FIRE";
-        canvas.drawText(fireLabel, (fire[0] + fire[2] - textPaint.measureText(fireLabel)) / 2f,
-                (fire[1] + fire[3]) / 2f + textPaint.getTextSize() / 3f, textPaint);
-        textPaint.setTextSize(42f);
+        canvas.drawText(fireLabel, (fire[0] + fire[2] - fireText.measureText(fireLabel)) / 2f,
+                (fire[1] + fire[3]) / 2f + fireText.getTextSize() / 3f, fireText);
+        fireText.setTextSize(firePressed ? 42f : 48f);
 
         if (paused) {
             drawPauseOverlay(canvas);
@@ -1333,7 +1367,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     private Paint titlePaint(float size) {
         Paint title = new Paint(Paint.ANTI_ALIAS_FLAG);
-        title.setColor(Color.parseColor("#00B4D8"));
+        title.setColor(COLOR_ACCENT);
         title.setTextSize(size);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         return title;
@@ -1345,20 +1379,45 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         smallText.setTextSize(30f);
         drawCenteredText(canvas, "Survive. Auto-attack. Upgrade.", getHeight() * 0.30f + 60f, smallText);
 
-        drawButton(canvas, startButtonRect(), "START GAME");
+        drawPrimaryButton(canvas, startButtonRect(), "START GAME");
         drawButton(canvas, settingsButtonRect(), "SETTINGS");
         drawButton(canvas, statsButtonRect(), "STATS");
         drawButton(canvas, characterButtonRect(), "CHARACTER");
     }
 
+    // True while a finger is on this rectangle and it isn't dragging a list (used for press feedback)
+    private boolean pressedAt(float[] r) {
+        return touchDown && !listMoved && inside(r, touchX, touchY);
+    }
+
+    private boolean pressedAt(float left, float top, float right, float bottom) {
+        return touchDown && !listMoved && touchX >= left && touchX <= right && touchY >= top && touchY <= bottom;
+    }
+
+    // Standard button: blue face, white text. Shrinks slightly while touched.
     private void drawButton(Canvas canvas, float[] r, String label) {
-        canvas.drawRoundRect(r[0], r[1], r[2], r[3], 22f, 22f, accentPaint);
-        textPaint.setTextSize(48f);
-        float textY = (r[1] + r[3]) / 2f + textPaint.getTextSize() / 3f;
+        drawButtonFace(canvas, r, label, false);
+    }
+
+    // Main action button: amber face, dark text
+    private void drawPrimaryButton(Canvas canvas, float[] r, String label) {
+        drawButtonFace(canvas, r, label, true);
+    }
+
+    private void drawButtonFace(Canvas canvas, float[] r, String label, boolean primary) {
+        boolean pressed = pressedAt(r);
+        float inset = pressed ? 5f : 0f;
+        Paint face = primary ? (pressed ? accentPressedPaint : accentPaint)
+                             : (pressed ? buttonPressedPaint : buttonPaint);
+        canvas.drawRoundRect(r[0] + inset, r[1] + inset, r[2] - inset, r[3] - inset, 22f, 22f, face);
+
+        Paint text = primary ? darkTextPaint : textPaint;
+        text.setTextSize(48f);
+        float textY = (r[1] + r[3]) / 2f + text.getTextSize() / 3f;
         // Centre on the button itself (the HUD MENU button is not screen-centred)
-        float textX = (r[0] + r[2] - textPaint.measureText(label)) / 2f;
-        canvas.drawText(label, textX, textY, textPaint);
-        textPaint.setTextSize(42f);
+        float textX = (r[0] + r[2] - text.measureText(label)) / 2f;
+        canvas.drawText(label, textX, textY, text);
+        text.setTextSize(42f);
     }
 
     private void drawPauseOverlay(Canvas canvas) {
@@ -1370,7 +1429,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
         drawCenteredText(canvas, "PAUSED", getHeight() * 0.28f, titlePaint(72f));
 
-        drawButton(canvas, pauseResumeRect(), "RESUME");
+        drawPrimaryButton(canvas, pauseResumeRect(), "RESUME");
         drawButton(canvas, pauseSettingsRect(), "SETTINGS");
         drawButton(canvas, pauseMainMenuRect(), "MAIN MENU");
     }
@@ -1484,7 +1543,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     // Death shop: shown after a round ends, with START NEXT RUN inside the bottom of the border
     private void drawDeathShop(Canvas canvas) {
-        canvas.drawColor(Color.parseColor("#0D1B2A"));
+        canvas.drawColor(COLOR_BG);
         drawShopBorder(canvas);
         float top = shopPanelRect()[1];
 
@@ -1498,7 +1557,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
         drawUpgradeList(canvas);
 
-        drawButton(canvas, shopFooterRect(), "START NEXT RUN");
+        drawPrimaryButton(canvas, shopFooterRect(), "START NEXT RUN");
     }
 
     private void drawShopBorder(Canvas canvas) {
@@ -1573,7 +1632,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     // current value (bottom left), cost (bottom right)
     private void drawUpgradeButton(Canvas canvas, float y, String title, String levelText,
                                    String valueText, String costText) {
-        canvas.drawRoundRect(50f, y, getWidth() - 50f, y + ROW_HEIGHT, 16f, 16f, buttonPaint);
+        boolean pressed = pressedAt(50f, y, getWidth() - 50f, y + ROW_HEIGHT);
+        canvas.drawRoundRect(50f, y, getWidth() - 50f, y + ROW_HEIGHT, 16f, 16f,
+                pressed ? buttonPressedPaint : buttonPaint);
         smallText.setTextSize(28f);
         float left = 80f;
         float right = getWidth() - 80f;
