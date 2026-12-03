@@ -15,6 +15,7 @@ import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
@@ -51,8 +52,15 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final float ENEMY_MULT_PER_BOSS = 0.5f;
 
     // Upgrade shop rows
-    private static final int UPGRADE_ROWS = 13;
+    private static final int UPGRADE_ROWS = 20;
     private static final int MULTIPLIER_ROW = 12;
+    // Consumable upgrades (levels 0-10): power rows (aoe, damage, duration, chain), hold rows, field slots
+    private static final int ROW_CONS_POWER = 13;       // 13, 14, 15: Lightning, Gas, Wall
+    private static final int ROW_CONS_HOLD = 16;        // 16, 17, 18: inventory space for Lightning, Gas, Wall
+    private static final int ROW_FIELD_SLOTS = 19;      // consumables active on the field at once
+    private static final int CONS_UPGRADE_MAX_LEVEL = 10;
+    private static final float CONS_UPGRADE_COST_BASE = 400f;
+    private static final float CONS_UPGRADE_COST_GROWTH = 1.6f;
     private static final int CRIT_CHANCE_ROW = 10;
     private static final int CRIT_DAMAGE_ROW = 11;
     private static final int CRIT_CHANCE_MAX_LEVEL = 100;
@@ -151,6 +159,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     public int critChanceLevel = 0;
     public int critDamageLevel = 0;
     public int greedLevel = 0;
+    // Consumable upgrades, indexed by consumable (Lightning, Gas, Wall)
+    public final int[] consumableLevel = new int[3];       // power: size, damage, duration, chain
+    public final int[] consumableHoldLevel = new int[3];   // inventory space
+    public int fieldSlotLevel = 0;                          // consumables active on the field at once
     public int codeBits = 0;
     public int statCodes = 0;               // dropped by Mini-Bosses; spent on run stat upgrades, cleared on death
     private int codeBitsSpent = 0;          // lifetime spend on upgrades, refunded on reset
@@ -175,7 +187,19 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private int roundKills = 0;
     private int roundMiniBossKills = 0;    // mini-bosses killed this round
     private int roundBossKills = 0;        // bosses killed this round
+    private int roundStatBuys = 0;         // stat upgrades bought with Stat Codes this round
+    private int roundCodeBitsEarned = 0;   // Code Bits earned from kills this round
+    private int roundConsumablesPlaced = 0;
+    private final int[] roundKillsByType = new int[ENEMY_TYPE_COUNT];
     private int mainBossSpawnCount = 0;    // main bosses spawned this round (boss number, sets its strength)
+
+    // Death screen: page 0 is the upgrade shop, page 1 is the run stats. Swipe left/right to move.
+    private static final int DEATH_PAGES = 2;
+    private static final float SWIPE_MIN_DP = 60f;
+    private int deathPage = 0;
+    private float swipeDownX, swipeDownY;   // where the current touch went down
+    private final List<String[]> deathStatRows = new ArrayList<>();   // {label, value}, captured when the round ends
+    private final Paint pipPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private float damageMultiplier = 1f;
     private float lastDamageGameTime = 0f; // game time of last hit of any kind (shield regen delay)
     private float lastAttackGameTime = 0f;
@@ -478,6 +502,11 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         critDamageLevel         = Math.min(CRIT_DAMAGE_MAX_LEVEL, prefs.getInt("critDamageLevel", 0));
         codeBits               = prefs.getInt("codeBits", 100); // new saves start with 100 Code Bits
         statCodes              = prefs.getInt("statCodes", 0);
+        for (int i = 0; i < 3; i++) {
+            consumableLevel[i]     = prefs.getInt("consLevel_" + i, 0);
+            consumableHoldLevel[i] = prefs.getInt("consHold_" + i, 0);
+        }
+        fieldSlotLevel          = prefs.getInt("fieldSlotLevel", 0);
         vibrationEnabled        = prefs.getBoolean("vibrationEnabled", true);
         multiplierUnlocked      = prefs.getBoolean("multiplierUnlocked", false);
         tutorialSeen            = prefs.getBoolean("tutorialSeen", false);
@@ -524,6 +553,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 .putInt("codeBits", codeBits)
                 .putInt("codeBitsSpent", codeBitsSpent)
                 .putInt("statCodes", statCodes)
+                .putInt("fieldSlotLevel", fieldSlotLevel)
                 .putBoolean("multiplierUnlocked", multiplierUnlocked)
                 .putBoolean("tutorialSeen", tutorialSeen)
                 .putBoolean("vibrationEnabled", vibrationEnabled)
@@ -532,6 +562,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 .putFloat("longestRound", longestRound);
         for (int i = 0; i < ENEMY_TYPE_COUNT; i++) {
             ed.putInt("kills_" + i, killsByType[i]);
+        }
+        for (int i = 0; i < 3; i++) {
+            ed.putInt("consLevel_" + i, consumableLevel[i]);
+            ed.putInt("consHold_" + i, consumableHoldLevel[i]);
         }
         ed.apply();
     }
@@ -586,15 +620,18 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                     touchDown = true;
                     touchX = event.getX();
                     touchY = event.getY();
+                    swipeDownX = event.getX();
+                    swipeDownY = event.getY();
                     handleTouchDown(event.getX(), event.getY());
                     break;
                 case MotionEvent.ACTION_MOVE:
                     touchX = event.getX();
                     touchY = event.getY();
-                    handleListDrag(event.getY());
+                    handleListDrag(event.getX(), event.getY());
                     break;
                 case MotionEvent.ACTION_UP:
                     touchDown = false;
+                    if (showUpgradeScreen) handleDeathSwipe(event.getX(), event.getY());
                     handleTouchUp(true);
                     break;
                 case MotionEvent.ACTION_CANCEL:
@@ -664,11 +701,25 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         }
     }
 
-    private void handleListDrag(float y) {
+    // Left swipe moves to the next death-screen page, right swipe back. A swipe never buys a row.
+    private void handleDeathSwipe(float x, float y) {
+        float dx = x - swipeDownX;
+        float dy = y - swipeDownY;
+        float minSwipe = SWIPE_MIN_DP * getResources().getDisplayMetrics().density;
+        if (Math.abs(dx) < minSwipe || Math.abs(dx) < 1.5f * Math.abs(dy)) return;
+        listMoved = true;
+        if (dx < 0f) {
+            deathPage = Math.min(DEATH_PAGES - 1, deathPage + 1);
+        } else {
+            deathPage = Math.max(0, deathPage - 1);
+        }
+    }
+
+    private void handleListDrag(float x, float y) {
         if (!listDragging) return;
         float dy = y - listLastY;
         listLastY = y;
-        if (!listMoved && Math.abs(y - listDownY) > dragSlop) listMoved = true;
+        if (!listMoved && (Math.abs(y - listDownY) > dragSlop || Math.abs(x - swipeDownX) > dragSlop)) listMoved = true;
         if (listMoved) {
             listScroll = Math.max(0f, Math.min(maxListScroll(), listScroll - dy));
         }
@@ -1017,18 +1068,25 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     // True while the upgrade list is the visible screen (character screen or death shop)
     private boolean listScreenActive() {
-        return showMenu ? (showCharacter && !showSettings && !showStats) : showUpgradeScreen;
+        return showMenu ? (showCharacter && !showSettings && !showStats) : (showUpgradeScreen && deathPage == 0);
     }
 
-    // Highest level a row can reach: crit rows go to 100, everything else to 10
+    // Highest level a row can reach: crit rows go to 100, consumable rows to 10, everything else to 10
     private int maxLevel(int row) {
         if (row == CRIT_CHANCE_ROW) return CRIT_CHANCE_MAX_LEVEL;
         if (row == CRIT_DAMAGE_ROW) return CRIT_DAMAGE_MAX_LEVEL;
+        if (row >= ROW_CONS_POWER) return CONS_UPGRADE_MAX_LEVEL;
         return 10;
     }
 
     // Greed costs GREED_COST_MULTIPLIER times the normal price for the same level
+    // Consumable upgrades cost more per level, like the other upgrades
+    private int consumableUpgradeCost(int level) {
+        return (int) (CONS_UPGRADE_COST_BASE * Math.pow(CONS_UPGRADE_COST_GROWTH, level));
+    }
+
     private int rowCost(int row, int level) {
+        if (row >= ROW_CONS_POWER) return consumableUpgradeCost(level);
         if (row == CRIT_CHANCE_ROW || row == CRIT_DAMAGE_ROW) {
             // Crit upgrades use a gentler curve so all 100 levels stay affordable (no integer overflow)
             return (int) (25 * Math.pow(1.1, level));
@@ -1051,6 +1109,13 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             case 9: return greedLevel;
             case 10: return critChanceLevel;
             case 11: return critDamageLevel;
+            case ROW_CONS_POWER: return consumableLevel[0];
+            case ROW_CONS_POWER + 1: return consumableLevel[1];
+            case ROW_CONS_POWER + 2: return consumableLevel[2];
+            case ROW_CONS_HOLD: return consumableHoldLevel[0];
+            case ROW_CONS_HOLD + 1: return consumableHoldLevel[1];
+            case ROW_CONS_HOLD + 2: return consumableHoldLevel[2];
+            case ROW_FIELD_SLOTS: return fieldSlotLevel;
             default: return 0;
         }
     }
@@ -1069,6 +1134,13 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             case 9: greedLevel++; break;
             case 10: critChanceLevel++; break;
             case 11: critDamageLevel++; break;
+            case ROW_CONS_POWER: consumableLevel[0]++; break;
+            case ROW_CONS_POWER + 1: consumableLevel[1]++; break;
+            case ROW_CONS_POWER + 2: consumableLevel[2]++; break;
+            case ROW_CONS_HOLD: consumableHoldLevel[0]++; break;
+            case ROW_CONS_HOLD + 1: consumableHoldLevel[1]++; break;
+            case ROW_CONS_HOLD + 2: consumableHoldLevel[2]++; break;
+            case ROW_FIELD_SLOTS: fieldSlotLevel++; break;
         }
     }
 
@@ -1113,6 +1185,11 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         critChanceLevel = 0;
         critDamageLevel = 0;
         multiplierUnlocked = false;
+        for (int i = 0; i < 3; i++) {
+            consumableLevel[i] = 0;
+            consumableHoldLevel[i] = 0;
+        }
+        fieldSlotLevel = 0;
 
 
         applyUpgrades();
@@ -1136,6 +1213,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         roundKills = 0;
         roundMiniBossKills = 0;
         roundBossKills = 0;
+        roundStatBuys = 0;
+        roundCodeBitsEarned = 0;
+        roundConsumablesPlaced = 0;
+        Arrays.fill(roundKillsByType, 0);
         mainBossSpawnCount = 0;
         damageMultiplier = 1f;
         clearRunDrops();
@@ -1169,6 +1250,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private void endRound() {
         if (!roundActive) return;
         roundActive = false;
+        captureDeathStats();     // before the run drops are cleared
+        deathPage = 0;
         clearRunDrops();
         // Stat Codes, the stat upgrades they bought, and consumables are run-only: a death clears them
         statCodes = 0;
@@ -1179,6 +1262,27 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         if (gameTime > longestRound) longestRound = gameTime;
         if (roundKills > highscore) highscore = roundKills;
         saveUpgrades();
+    }
+
+    // Run stats shown on the death screen's second page. Captured once, when the round ends.
+    private void captureDeathStats() {
+        deathStatRows.clear();
+        int legendaries = 0;
+        for (int v : legendaryStacks) legendaries += v;
+        deathStatRows.add(new String[]{"Time survived", formatDuration(gameTime)});
+        deathStatRows.add(new String[]{"Kills", String.valueOf(roundKills)});
+        deathStatRows.add(new String[]{"Normal / Tank / Runner",
+                roundKillsByType[Enemy.TYPE_NORMAL] + " / " + roundKillsByType[Enemy.TYPE_TANK]
+                        + " / " + roundKillsByType[Enemy.TYPE_RUNNER]});
+        deathStatRows.add(new String[]{"Mini-Boss kills", String.valueOf(roundKillsByType[Enemy.TYPE_MINI_BOSS])});
+        deathStatRows.add(new String[]{"Main Boss kills", String.valueOf(roundKillsByType[Enemy.TYPE_BOSS])});
+        deathStatRows.add(new String[]{"Code Bits earned", String.valueOf(roundCodeBitsEarned)});
+        deathStatRows.add(new String[]{"Stat upgrades bought", String.valueOf(roundStatBuys)});
+        deathStatRows.add(new String[]{"Legendaries", String.valueOf(legendaries)});
+        deathStatRows.add(new String[]{"Consumables placed", String.valueOf(roundConsumablesPlaced)});
+        deathStatRows.add(new String[]{"Enemy speed", String.format("x%.3f", enemySpeedScale)});
+        deathStatRows.add(new String[]{"Enemy flat bonus", "+" + Math.round(enemyFlatBonus)});
+        deathStatRows.add(new String[]{"Arena zoom", Math.round(worldZoom * 100f) + "%"});
     }
 
     // Main target: the enemy with the highest threat score
@@ -1208,10 +1312,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     public void update(float deltaTime) {
         updateShopHold();   // runs in the shop too, so it comes before the round-only early return
+        if (bannerTimer > 0f) bannerTimer -= deltaTime;   // counts down in the shop too, so the banner shows above it
         if (showMenu || isGameOver || showUpgradeScreen || paused || tutorialActive || statMenuOpen || shopOpen) return;
 
         gameTime += deltaTime;
-        if (bannerTimer > 0f) bannerTimer -= deltaTime;
         if (gameTime - lastRunSaveTime >= RUN_SAVE_INTERVAL) saveRun();
         long now = System.currentTimeMillis(); // only used for vibration throttling
 
@@ -1490,6 +1594,12 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             o.put("roundKills", roundKills);
             o.put("roundMiniBossKills", roundMiniBossKills);
             o.put("roundBossKills", roundBossKills);
+            o.put("roundStatBuys", roundStatBuys);
+            o.put("roundCodeBitsEarned", roundCodeBitsEarned);
+            o.put("roundConsumablesPlaced", roundConsumablesPlaced);
+            JSONArray rkt = new JSONArray();
+            for (int v : roundKillsByType) rkt.put(v);
+            o.put("roundKillsByType", rkt);
             o.put("mainBossSpawnCount", mainBossSpawnCount);
             o.put("damageMultiplier", damageMultiplier);
             o.put("nextMiniBossTime", nextMiniBossTime);
@@ -1575,6 +1685,15 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             roundKills = o.getInt("roundKills");
             roundMiniBossKills = o.getInt("roundMiniBossKills");
             roundBossKills = o.getInt("roundBossKills");
+            // Round counters added later: saves from before them start at 0
+            roundStatBuys = o.optInt("roundStatBuys", 0);
+            roundCodeBitsEarned = o.optInt("roundCodeBitsEarned", 0);
+            roundConsumablesPlaced = o.optInt("roundConsumablesPlaced", 0);
+            Arrays.fill(roundKillsByType, 0);
+            JSONArray rkt = o.optJSONArray("roundKillsByType");
+            if (rkt != null) {
+                for (int i = 0; i < Math.min(ENEMY_TYPE_COUNT, rkt.length()); i++) roundKillsByType[i] = rkt.getInt(i);
+            }
             mainBossSpawnCount = o.getInt("mainBossSpawnCount");
             damageMultiplier = (float) o.getDouble("damageMultiplier");
             nextMiniBossTime = (float) o.getDouble("nextMiniBossTime");
@@ -1741,6 +1860,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private void buyStatUpgrade(int slot) {
         if (statCodes < STAT_CODE_COST) return;
         statCodes -= STAT_CODE_COST;
+        roundStatBuys++;
         applyRunStat(statOffers[slot]);
         statMenuOpen = false;
         rollStatOffers();
@@ -1777,9 +1897,12 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             bossAlive = false;
             grantLegendary(random.nextInt(LEG_COUNT));
         }
-        codeBits += Math.round(hit.reward * greedMultiplier);
+        int reward = Math.round(hit.reward * greedMultiplier);
+        codeBits += reward;
 
         roundKills++;
+        roundCodeBitsEarned += reward;
+        roundKillsByType[hit.type]++;
         killsByType[hit.type]++;
         if (hit.type == Enemy.TYPE_MINI_BOSS) {
             roundMiniBossKills++;
@@ -1815,9 +1938,12 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             "Damages every enemy inside its area each second. Lasts 5s.",
             "An enemy that touches it dies and counts as a kill. Breaks after 2 kills."};
     private static final int CONS_COST = 1000;
-    private static final int CONS_MAX_HELD = 3;       // per type, in the inventory
-    private static final int CONS_MAX_PLACED = 3;     // placed at once in a round, all types together
-    private static final float CONS_DURATION = 5f;    // towers; the wall lasts until it breaks
+    private static final int CONS_BASE_HELD = 3;      // per type, in the inventory (+1 per hold upgrade)
+    private static final int CONS_BASE_PLACED = 3;    // placed at once in a round, all types together (+1 per field upgrade)
+    private static final float CONS_DURATION = 5f;    // towers base duration (+5s per power upgrade); the wall lasts until it breaks
+    private static final float CONS_DURATION_PER_LEVEL = 5f;
+    private static final float CONS_SIZE_PER_LEVEL = 0.2f;    // +20% area or length per power level
+    private static final float CONS_DAMAGE_PER_LEVEL = 0.5f;  // +50% damage per power level
     private static final float LIGHT_RANGE = 280f;
     private static final float LIGHT_CHAIN_RANGE = 200f;
     private static final float LIGHT_INTERVAL = 0.8f;
@@ -1852,6 +1978,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         float timeLeft;      // seconds left (towers)
         float strikeTimer;   // seconds until the next zap (lightning tower)
         int kills;           // enemies destroyed so far (wall)
+        float size = 1f;     // area / length multiplier, fixed when placed
+        float dmgMult = 1f;  // damage multiplier, fixed when placed
+        int chainJumps;      // lightning: enemies it can chain to after the first hit
 
         Placed(int type, float x, float y, float x2, float y2, float timeLeft, float strikeTimer, int kills) {
             this.type = type;
@@ -1880,11 +2009,38 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         e.health -= dmg;
     }
 
-    private Enemy nearestEnemy(float x, float y, float range, Enemy exclude) {
+    // ----- Consumable upgrade levels -----
+    private float consumableSizeMult(int type) {
+        return 1f + CONS_SIZE_PER_LEVEL * consumableLevel[type];
+    }
+
+    private float consumableDamageMult(int type) {
+        return 1f + CONS_DAMAGE_PER_LEVEL * consumableLevel[type];
+    }
+
+    // Towers last 5s plus 5s per power level. The wall has no timer.
+    private float consumableDuration(int type) {
+        return CONS_DURATION + CONS_DURATION_PER_LEVEL * consumableLevel[type];
+    }
+
+    // Lightning: the first hit plus one chained enemy, and one more per power level
+    private int consumableChainCount() {
+        return 1 + consumableLevel[CONS_LIGHTNING];
+    }
+
+    private int consumableHoldMax(int type) {
+        return CONS_BASE_HELD + consumableHoldLevel[type];
+    }
+
+    private int fieldSlotsMax() {
+        return CONS_BASE_PLACED + fieldSlotLevel;
+    }
+
+    private Enemy nearestEnemy(float x, float y, float range, List<Enemy> exclude) {
         Enemy best = null;
         float bestD2 = range * range;
         for (Enemy e : enemies) {
-            if (e == exclude) continue;
+            if (exclude.contains(e)) continue;
             float dx = e.x - x;
             float dy = e.y - y;
             float d2 = dx * dx + dy * dy;
@@ -1909,20 +2065,25 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     // Lightning tower zap: hits the nearest enemy in range, then chains once to the nearest enemy near that one
     private void lightningStrike(Placed p) {
-        Enemy first = nearestEnemy(p.x, p.y, LIGHT_RANGE, null);
+        Enemy first = nearestEnemy(p.x, p.y, LIGHT_RANGE * p.size, new ArrayList<Enemy>());
         if (first == null) return;
-        float dmg = playerDamage() * LIGHT_DAMAGE_MULT;
+        float dmg = playerDamage() * LIGHT_DAMAGE_MULT * p.dmgMult;
+        List<Enemy> hit = new ArrayList<>();
+        hit.add(first);
         lightningArcs.add(new float[]{p.x, p.y, first.x, first.y, LIGHT_ARC_TIME});
-        float fx = first.x;
-        float fy = first.y;
         hitEnemyWithItem(first, dmg);
         finishIfDead(first);
 
-        Enemy second = nearestEnemy(fx, fy, LIGHT_CHAIN_RANGE, first);
-        if (second != null) {
-            lightningArcs.add(new float[]{fx, fy, second.x, second.y, LIGHT_ARC_TIME});
-            hitEnemyWithItem(second, dmg);
-            finishIfDead(second);
+        // Each jump goes from the last enemy struck to the nearest one it has not hit yet
+        Enemy from = first;
+        for (int jump = 0; jump < p.chainJumps; jump++) {
+            Enemy next = nearestEnemy(from.x, from.y, LIGHT_CHAIN_RANGE * p.size, hit);
+            if (next == null) break;
+            lightningArcs.add(new float[]{from.x, from.y, next.x, next.y, LIGHT_ARC_TIME});
+            hitEnemyWithItem(next, dmg);
+            finishIfDead(next);
+            hit.add(next);
+            from = next;
         }
     }
 
@@ -1951,11 +2112,12 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                     lightningStrike(p);
                 }
             } else if (p.type == CONS_GAS) {
-                float dps = playerDamage() * GAS_DPS_MULT;
+                float dps = playerDamage() * GAS_DPS_MULT * p.dmgMult;
+                float radius = GAS_RADIUS * p.size;
                 for (Enemy e : new ArrayList<>(enemies)) {
                     float dx = e.x - p.x;
                     float dy = e.y - p.y;
-                    if (dx * dx + dy * dy <= GAS_RADIUS * GAS_RADIUS) {
+                    if (dx * dx + dy * dy <= radius * radius) {
                         hitEnemyWithItem(e, dps * dt);
                         finishIfDead(e);
                     }
@@ -1985,11 +2147,12 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     // Puts an inventory item on the field at a world position
     private void placeConsumable(int type, float wx, float wy) {
         if (consumableInventory[type] <= 0) return;
-        if (placedItems.size() >= CONS_MAX_PLACED) {
-            showBanner("Only 3 can be placed at once");
+        if (placedItems.size() >= fieldSlotsMax()) {
+            showBanner("Only " + fieldSlotsMax() + " can be placed at once");
             return;
         }
         Placed p;
+        float size = consumableSizeMult(type);
         if (type == CONS_WALL) {
             // The wall lies across the line from the player to the drop point, so enemies coming in meet it
             float dx = wx - homeX();
@@ -1997,13 +2160,18 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             float len = (float) Math.sqrt(dx * dx + dy * dy);
             float tx = len < 1f ? 1f : -dy / len;
             float ty = len < 1f ? 0f : dx / len;
-            p = new Placed(type, wx - tx * WALL_HALF_LENGTH, wy - ty * WALL_HALF_LENGTH,
-                    wx + tx * WALL_HALF_LENGTH, wy + ty * WALL_HALF_LENGTH, 0f, 0f, 0);
+            float half = WALL_HALF_LENGTH * size;
+            p = new Placed(type, wx - tx * half, wy - ty * half,
+                    wx + tx * half, wy + ty * half, 0f, 0f, 0);
         } else {
-            p = new Placed(type, wx, wy, wx, wy, CONS_DURATION, LIGHT_INTERVAL, 0);
+            p = new Placed(type, wx, wy, wx, wy, consumableDuration(type), LIGHT_INTERVAL, 0);
+            p.chainJumps = type == CONS_LIGHTNING ? consumableChainCount() : 0;
         }
+        p.size = size;
+        p.dmgMult = consumableDamageMult(type);
         consumableInventory[type]--;
         placedItems.add(p);
+        roundConsumablesPlaced++;
         saveRun();
     }
 
@@ -2107,7 +2275,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             showBanner("Not enough Code Bits");
             return;
         }
-        if (consumableInventory[type] >= CONS_MAX_HELD) {
+        if (consumableInventory[type] >= consumableHoldMax(type)) {
             showBanner("Inventory full: " + CONS_NAMES[type]);
             return;
         }
@@ -2149,7 +2317,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             canvas.drawText(CONS_NAMES[i], r[0] + 30f, r[1] + 52f, textPaint);
             textPaint.setTextSize(42f);
             smallText.setTextSize(28f);
-            String owned = "Owned " + consumableInventory[i] + "/" + CONS_MAX_HELD;
+            String owned = "Owned " + consumableInventory[i] + "/" + consumableHoldMax(i);
             canvas.drawText(owned, r[2] - 30f - smallText.measureText(owned), r[1] + 52f, smallText);
             smallText.setTextSize(26f);
             float y = r[1] + 88f;
@@ -2238,7 +2406,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 lightningPaint.setStrokeWidth(3f);
                 lightningPaint.setColor(0xFFFFF176);
                 lightningPaint.setAlpha(70);
-                canvas.drawCircle(p.x, p.y, LIGHT_RANGE, lightningPaint);
+                canvas.drawCircle(p.x, p.y, LIGHT_RANGE * p.size, lightningPaint);
                 lightningPaint.setAlpha(255);
                 lightningPaint.setStyle(Paint.Style.FILL);
                 towerPaint.setColor(0xFFFDD835);
@@ -2246,7 +2414,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             } else if (p.type == CONS_GAS) {
                 gasPaint.setColor(0xFF9CCC65);
                 gasPaint.setAlpha(70);
-                canvas.drawCircle(p.x, p.y, GAS_RADIUS, gasPaint);
+                canvas.drawCircle(p.x, p.y, GAS_RADIUS * p.size, gasPaint);
                 gasPaint.setAlpha(255);
                 towerPaint.setColor(0xFF7CB342);
                 canvas.drawCircle(p.x, p.y, 18f, towerPaint);
@@ -2339,12 +2507,15 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             canvas.drawText("Synergy: " + synergies, 32f, 180f, smallText);
             smallText.setColor(COLOR_TEXT);
         }
-        if (bannerTimer > 0f) {
-            bannerPaint.setColor(Color.parseColor("#FFB74D"));
-            bannerPaint.setTextSize(40f);
-            bannerPaint.setFakeBoldText(true);
-            canvas.drawText(bannerText, (getWidth() - bannerPaint.measureText(bannerText)) / 2f, 210f, bannerPaint);
-        }
+    }
+
+    // Shop and purchase banner. Drawn last in drawScene so it sits above the darkened shop overlays.
+    private void drawBanner(Canvas canvas) {
+        if (bannerTimer <= 0f) return;
+        bannerPaint.setColor(Color.parseColor("#FFB74D"));
+        bannerPaint.setTextSize(40f);
+        bannerPaint.setFakeBoldText(true);
+        canvas.drawText(bannerText, (getWidth() - bannerPaint.measureText(bannerText)) / 2f, 210f, bannerPaint);
     }
 
     // Returns the fraction t in [0,1] of segment A->B where it first enters a circle
@@ -2656,6 +2827,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
         if (showUpgradeScreen) {
             drawDeathShop(canvas);
+            drawBanner(canvas);
             return;
         }
 
@@ -2762,6 +2934,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         } else if (paused) {
             drawPauseOverlay(canvas);
         }
+
+        // Last, so the banner shows above the darkened shop and stat overlays
+        drawBanner(canvas);
     }
 
     // Stat menu: 3 random stats to spend a Stat Code on, plus CLOSE
@@ -3290,17 +3465,52 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         drawShopBorder(canvas);
         float top = shopPanelRect()[1];
 
-        textPaint.setTextSize(48f);
-        drawCenteredText(canvas, "UPGRADE SHOP", top + 70f, textPaint);
-        textPaint.setTextSize(34f);
-        drawCenteredText(canvas, "Code Bits: " + codeBits + "   Stat Codes: " + statCodes, top + 115f, textPaint);
-        smallText.setTextSize(28f);
-        drawCenteredText(canvas, "Last round kills: " + roundKills + "   Best: " + highscore, top + 160f, smallText);
-        textPaint.setTextSize(42f);
+        if (deathPage == 0) {
+            textPaint.setTextSize(48f);
+            drawCenteredText(canvas, "UPGRADE SHOP", top + 70f, textPaint);
+            textPaint.setTextSize(34f);
+            drawCenteredText(canvas, "Code Bits: " + codeBits + "   Stat Codes: " + statCodes, top + 115f, textPaint);
+            smallText.setTextSize(28f);
+            drawCenteredText(canvas, "Last round kills: " + roundKills + "   Best: " + highscore, top + 160f, smallText);
+            textPaint.setTextSize(42f);
+            drawUpgradeList(canvas);
+        } else {
+            drawDeathStats(canvas, top);
+        }
 
-        drawUpgradeList(canvas);
-
+        drawDeathPips(canvas);
         drawPrimaryButton(canvas, shopFooterRect(), "START NEXT RUN");
+    }
+
+    // Page 2 of the death screen: the run stats captured when the round ended
+    private void drawDeathStats(Canvas canvas, float top) {
+        textPaint.setTextSize(48f);
+        drawCenteredText(canvas, "RUN STATS", top + 70f, textPaint);
+        smallText.setTextSize(28f);
+        drawCenteredText(canvas, "Best kills: " + highscore, top + 115f, smallText);
+
+        float y = top + 200f;
+        for (String[] row : deathStatRows) {
+            smallText.setTextSize(32f);
+            canvas.drawText(row[0], 80f, y, smallText);
+            smallText.setTextSize(34f);
+            canvas.drawText(row[1], getWidth() - 80f - smallText.measureText(row[1]), y, smallText);
+            y += 62f;
+        }
+        textPaint.setTextSize(42f);
+    }
+
+    // Page indicator: one pip per page, the current page amber and the others blue-grey.
+    // Sits in the margin under the footer button.
+    private void drawDeathPips(Canvas canvas) {
+        float[] p = shopPanelRect();
+        float cy = p[3] - 14f;
+        float spacing = 34f;
+        float startX = getWidth() / 2f - (DEATH_PAGES - 1) * spacing / 2f;
+        for (int i = 0; i < DEATH_PAGES; i++) {
+            pipPaint.setColor(i == deathPage ? 0xFFFFB74D : 0xFF4A6A8F);
+            canvas.drawCircle(startX + i * spacing, cy, 9f, pipPaint);
+        }
     }
 
     private void drawShopBorder(Canvas canvas) {
@@ -3353,6 +3563,13 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             case 9: return "GREED";
             case 10: return "CRIT CHANCE";
             case 11: return "CRIT DAMAGE";
+            case ROW_CONS_POWER: return "LIGHTNING TOWER";
+            case ROW_CONS_POWER + 1: return "GAS TOWER";
+            case ROW_CONS_POWER + 2: return "SPIKED WALL";
+            case ROW_CONS_HOLD: return "LIGHTNING HOLD";
+            case ROW_CONS_HOLD + 1: return "GAS HOLD";
+            case ROW_CONS_HOLD + 2: return "WALL HOLD";
+            case ROW_FIELD_SLOTS: return "FIELD SLOTS";
             default: return "";
         }
     }
@@ -3371,6 +3588,13 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             case 9: return String.format("Bits: x%.2f/kill", greedMultiplier);
             case 10: return String.format("Crit: %d%%", critChanceLevel);
             case 11: return String.format("Dmg: x%.1f", critDamage);
+            case ROW_CONS_POWER: return "Chains " + consumableChainCount() + ", " + (int) consumableDuration(CONS_LIGHTNING) + "s";
+            case ROW_CONS_POWER + 1: return "Area " + Math.round(GAS_RADIUS * consumableSizeMult(CONS_GAS)) + ", " + (int) consumableDuration(CONS_GAS) + "s";
+            case ROW_CONS_POWER + 2: return "Length " + Math.round(2f * WALL_HALF_LENGTH * consumableSizeMult(CONS_WALL));
+            case ROW_CONS_HOLD: return "Holds " + consumableHoldMax(CONS_LIGHTNING);
+            case ROW_CONS_HOLD + 1: return "Holds " + consumableHoldMax(CONS_GAS);
+            case ROW_CONS_HOLD + 2: return "Holds " + consumableHoldMax(CONS_WALL);
+            case ROW_FIELD_SLOTS: return "On field " + fieldSlotsMax();
             default: return "";
         }
     }

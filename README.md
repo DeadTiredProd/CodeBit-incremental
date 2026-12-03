@@ -119,9 +119,9 @@ Stat Codes and run stat boosts are lost when you die.
 
 ## Consumables (bought in the round)
 
-Tap **SHOP** during a round to buy consumables for **1000 Code Bits** each. You can hold up to 3 of each. The round pauses while the shop is open.
+Tap **SHOP** during a round to buy consumables for **1000 Code Bits** each. You can hold up to 3 of each (more with the hold upgrades). The round pauses while the shop is open.
 
-Tap the **bag** button (top right) to open the inventory. Press an item, drag it onto the field, and let go to place it. Releasing it over the inventory, the HUD or the bag cancels. Up to **3 can be placed at once**, across all types. Consumables are cleared when you die.
+Tap the **bag** button (top right) to open the inventory. Press an item, drag it onto the field, and let go to place it. Releasing it over the inventory, the HUD or the bag cancels. Up to **3 can be placed at once** (more with the Field Slots upgrade), across all types. Consumables are cleared when you die.
 
 | Consumable      | Effect | Lasts |
 |-----------------|--------|-------|
@@ -130,6 +130,18 @@ Tap the **bag** button (top right) to open the inventory. Press an item, drag it
 | Spiked Wall     | A 260px wall across the line from you to where you dropped it. An enemy that touches it dies and counts as a kill. Breaks after 2 kills. | Until broken |
 
 Kills from consumables give the same rewards as a shot kill.
+
+**Consumable upgrades** (UPGRADE SHOP, after death). Each row goes up to level 10. Costs rise with each level (400 Code Bits, then x1.6 per level).
+
+| Upgrade | Per level |
+|---------|-----------|
+| Lightning Tower power | +1 chain jump, +20% AoE (targeting) range, +50% damage, +5s duration |
+| Gas Tower power | +20% area, +50% damage, +5s duration |
+| Spiked Wall power | +20% length (the wall has no duration or chain) |
+| Lightning / Gas / Wall Hold | +1 towers held of that type (base 3) |
+| Field Slots | +1 consumable placed at once across all types (base 3) |
+
+Each consumable has its own hold upgrade, so the three inventories grow separately.
 
 ## Upgradable Stats (10 levels each)
 
@@ -159,7 +171,7 @@ Kills from consumables give the same rewards as a shot kill.
 - **STAT:** spend a Stat Code on a random stat (3 offers)
 - **SHOP:** buy consumables (the round pauses while open)
 - **Bag:** open or close the inventory. Drag items onto the field to place them
-- After death → upgrade shop
+- After death → upgrade shop. Swipe left for the **RUN STATS** page (time survived, kills by type, Code Bits earned, stat upgrades, legendaries, consumables placed, enemy strength). Swipe right to go back. The pips at the bottom show the current page
 - Tap upgrades to spend Code Bits
 - Drag inside the shop border to scroll the upgrade list
 - Tap an upgrade to buy it once. Hold it to keep buying
