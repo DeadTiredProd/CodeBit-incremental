@@ -88,8 +88,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final int AUTO_UNLOCK_ROW = 23;      // one-time unlock of the Auto Placed consumable
     private static final int AUTO_HOLD_ROW = 24;        // Auto Placed inventory size, levels 0-3
     private static final int MULTIPLIER_ROW = 12;
-    // Character stats for UNLOCK ALL: health through crit damage, then dodge, stamina and dodge cost
-    private static final int[] STAT_UPGRADE_ROWS = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 20, 21, 22};
+    // Rows for UNLOCK ALL: character stats (health through crit damage), consumable power and hold upgrades,
+    // field slots, then dodge, stamina and dodge cost. Excludes the Damage Multiplier and Auto Placed.
+    private static final int[] STAT_UPGRADE_ROWS = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
+            13, 14, 15, 16, 17, 18, 19, 20, 21, 22};
     private static final int ROW_DODGE = 20;
     private static final int ROW_STAMINA = 21;
     private static final int ROW_DODGE_COST = 22;
