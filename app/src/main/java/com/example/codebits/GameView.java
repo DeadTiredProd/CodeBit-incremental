@@ -85,11 +85,11 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     // Upgrade shop rows
     private static final int UPGRADE_ROWS = 25;
-    private static final int AUTO_UNLOCK_ROW = 23;      // one-time unlock of the Auto Placed consumable
-    private static final int AUTO_HOLD_ROW = 24;        // Auto Placed inventory size, levels 0-3
+    private static final int AUTO_UNLOCK_ROW = 23;      // one-time unlock of the Auto Placer consumable
+    private static final int AUTO_HOLD_ROW = 24;        // Auto Placer inventory size, levels 0-3
     private static final int MULTIPLIER_ROW = 12;
     // Rows for UNLOCK ALL: character stats (health through crit damage), consumable power and hold upgrades,
-    // field slots, then dodge, stamina and dodge cost. Excludes the Damage Multiplier and Auto Placed.
+    // field slots, then dodge, stamina and dodge cost. Excludes the Damage Multiplier and Auto Placer.
     private static final int[] STAT_UPGRADE_ROWS = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
             13, 14, 15, 16, 17, 18, 19, 20, 21, 22, AUTO_HOLD_ROW};
     private static final int ROW_DODGE = 20;
@@ -212,7 +212,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     public int critDamageLevel = 0;
     public int greedLevel = 0;
     // Consumable upgrades, indexed by consumable (Lightning, Gas, Wall)
-    public final int[] consumableLevel = new int[4];       // power: size, damage, duration, chain (Auto Placed has none)
+    public final int[] consumableLevel = new int[4];       // power: size, damage, duration, chain (Auto Placer has none)
     public final int[] consumableHoldLevel = new int[4];   // inventory space, per consumable
     public boolean autoPlacedUnlocked = false;             // bought in the upgrade shop for 5 million Code Bits
     public int fieldSlotLevel = 0;
@@ -251,7 +251,15 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private int cosmeticsPage = PAGE_PLAYER;                           // which tab of the cosmetics screen is open
     private int cosmeticsEnemyType = 0;                                // enemy type picked on the ENEMIES tab
     private int bgColorInt = 0xFF0B1A2E;                               // background colour in use, parsed once
-    private boolean rotateCosmeticsWithAim = true;                     // settings: player shape turns to face the aim      // character / upgrade screen inside the main menu
+    private boolean rotateCosmeticsWithAim = true;                     // settings: player shape turns to face the aim
+    private int aimPointerId = -1;                                     // finger aiming by touching the field, or -1
+    private float aimScreenX, aimScreenY;                              // where that finger is (screen pixels)
+    private int gameSpeedStep = 0;                                     // settings slider: -2..2, speed = 3^(step/2)
+    private boolean settingsSliderDragging = false;                    // the game speed slider is being dragged
+    private boolean statAutoSelect = false;                            // stat codes are spent on a random offer automatically
+    private float nextSurgeTime = SURGE_INTERVAL;                      // next spawn surge
+    private float surgeTimer = 0f;                                     // seconds left in the current surge
+    // character / upgrade screen inside the main menu
     private boolean resetArmed = false;         // first tap of RESET STATS; second tap confirms
     private boolean paused = false;             // in-round pause menu
     private boolean roundActive = false;        // a round is in progress and not yet recorded
@@ -379,8 +387,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             "Run upgrades are listed above the bottom buttons: legendaries, stat boosts and synergies. Bounce: shots bounce off edges. Pierce: shots pass through enemies. Splitter: extra streams fire around you.",
             "A crit that kills leaves an X where the enemy died: white for crit, yellow for super crit, red for hyper crit. Crit above 100% becomes Super Crit (x2). Super Crit above 100% becomes Hyper Crit (x3).",
             "Every 3 minutes enemies halve their speed and gain flat health, damage and reward, and their colour changes. Every 4 minutes the arena zooms out. Timer and enemy strength are on the bottom row of the top bar.",
-            "Tap SHOP to buy consumables. Lightning Tower zaps and chains. Gas Tower damages everything in its area. Spiked Wall kills what touches it and breaks after 2 kills (more with upgrades). Auto Placed is unlocked in the upgrade shop.",
-            "Tap the bag (top right) to open the inventory. Drag an item onto the field and let go to place it. Towers last 5 seconds. Drop a tower onto a placed Auto Placed to store it.",
+            "Tap SHOP to buy consumables. Lightning Tower zaps and chains. Gas Tower damages everything in its area. Spiked Wall kills what touches it and breaks after 2 kills (more with upgrades). Auto Placer is unlocked in the upgrade shop.",
+            "Tap the bag (top right) to open the inventory. Drag an item onto the field and let go to place it. Towers last 5 seconds. Drop a tower onto a placed Auto Placer to store it.",
             "Tap MENU (bottom left) to pause. Leaving to the main menu saves your run, and CONTINUE RUN picks it up. Only a death ends a run. HUD SIZE in SETTINGS scales the text and buttons."
     };
     private static final int TUTORIAL_FIRE_PAGE = 2;   // page with a working sample FIRE button
@@ -423,7 +431,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final float COLOSSUS_HEALTH_MULT = 4f;        // health compared with a normal main boss
     private static final float COLOSSUS_SHIELD_FRACTION = 0.5f;  // shield pool, as a share of its health
     private static final float COLOSSUS_MIN_SPEED = 0.4f;        // speed multiplier at full health
-    private static final float COLOSSUS_SPEED_GAIN = 1.6f;       // extra multiplier as health drops (2.0x at zero)
+    private static final float COLOSSUS_SPEED_GAIN = 2.4f;       // extra multiplier as health drops (2.8x at zero)
     private static final float MAIN_BOSS_BUFF = 1.5f;            // all main bosses: +50% health, contact damage, poison and heal
     // Main bosses grow with every boss spawned this round (normal enemies do not). Each boss number adds
     // this much to its health, contact damage and poison. Health also grows faster with time than normal enemies.
@@ -474,6 +482,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     // Every 4 minutes the world zooms out a little: everything looks smaller, and the play area grows
     private static final float ZOOM_INTERVAL = 240f;
+    // Spawn surge: every 4 minutes, enemies spawn much faster for a short time (see update)
+    private static final float SURGE_INTERVAL = 240f;
+    private static final float SURGE_TIME = 2f;
+    private static final float SURGE_SPAWN_MULT = 5f;
     private static final float ZOOM_STEP = 0.95f;
     private static final float ZOOM_MIN = 0.5f;
     private static final float ZOOM_ANIM_TIME = 3f;     // the zoom eases from the old value to the new one over this many seconds
@@ -608,11 +620,11 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         maxShield           = (float) (40f   * Math.pow(1.5, shieldLevel));
         attackDamage        = (float) (12f   * Math.pow(1.5, attackLevel));
         attackSpeed         = (float) (1.0f  * Math.pow(1.5, attackSpeedLevel));
-        projectileSpeed     = (float) (600f  * Math.pow(1.5, projectileSpeedLevel));
+        projectileSpeed     = (float) (600f  * Math.pow(1.125, projectileSpeedLevel));   // +12.5% per level (was +50%)
         shieldRegen         = (float) (2.0f  * Math.pow(1.5, shieldRegenLevel));
         shieldRegenDelay    = (float) (3.0f  / Math.pow(1.5, shieldRegenDelayLevel));
         movementSpeed       = (float) (BASE_MOVEMENT_SPEED * Math.pow(1.5, movementSpeedLevel));
-        greedMultiplier     = (float) Math.pow(1.5, greedLevel);
+        greedMultiplier     = (float) Math.pow(1.4, greedLevel);
         critChance          = critChanceLevel / 100f;
         critDamage          = CRIT_DAMAGE_BASE + CRIT_DAMAGE_PER_LEVEL * critDamageLevel;
         // Run-only Mini-Boss drops scale the base stats (they are zero outside a run)
@@ -703,6 +715,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             enemyShapeChoice[i] = Math.max(0, Math.min(PLAYER_SHAPE_COUNT - 1, prefs.getInt("enemyShape_" + i, PLAYER_SHAPE_CIRCLE)));
         }
         rotateCosmeticsWithAim  = prefs.getBoolean("rotateCosmetics", true);
+        gameSpeedStep           = Math.max(-2, Math.min(2, prefs.getInt("gameSpeedStep", 0)));
+        statAutoSelect          = prefs.getBoolean("statAutoSelect", false);
         applyCosmeticColors();
 
         highscore               = prefs.getInt("highscore", 0);
@@ -771,6 +785,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 .putInt("bgOwned", bgOwned)
                 .putInt("bgChoice", bgChoice)
                 .putBoolean("rotateCosmetics", rotateCosmeticsWithAim)
+                .putInt("gameSpeedStep", gameSpeedStep)
+                .putBoolean("statAutoSelect", statAutoSelect)
                 .putInt("statCodes", statCodes)
                 .putInt("fieldSlotLevel", fieldSlotLevel)
                 .putInt("dodgeLevel", dodgeLevel)
@@ -850,23 +866,44 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                     touchY = event.getY();
                     swipeDownX = event.getX();
                     swipeDownY = event.getY();
+                    // The game speed slider is dragged from touch-down; a plain tap on it changes nothing else
+                    if (showSettings && (showMenu || paused) && !showResetWarning
+                            && inside(gameSpeedSliderRect(), event.getX(), event.getY())) {
+                        settingsSliderDragging = true;
+                        setGameSpeedFromX(event.getX());
+                    }
                     handleTouchDown(event.getX(), event.getY());
                     break;
                 case MotionEvent.ACTION_MOVE:
                     touchX = event.getX();
                     touchY = event.getY();
                     handleListDrag(event.getX(), event.getY());
+                    if (aimPointerId != -1) {
+                        int ai = event.findPointerIndex(aimPointerId);
+                        if (ai >= 0) {
+                            aimScreenX = event.getX(ai);
+                            aimScreenY = event.getY(ai);
+                        }
+                    }
+                    if (settingsSliderDragging) setGameSpeedFromX(event.getX());
                     break;
                 case MotionEvent.ACTION_UP:
                     touchDown = false;
                     shopHoldRow = -1;
                     if (showUpgradeScreen) handleDeathSwipe(event.getX(), event.getY());
                     handleTouchUp(true);
+                    endAim();
+                    endSettingsSlider();
+                    break;
+                case MotionEvent.ACTION_POINTER_UP:
+                    if (event.getPointerId(event.getActionIndex()) == aimPointerId) endAim();
                     break;
                 case MotionEvent.ACTION_CANCEL:
                     touchDown = false;
                     shopHoldRow = -1;
                     handleTouchUp(false);
+                    endAim();
+                    endSettingsSlider();
                     break;
             }
         }
@@ -1014,7 +1051,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private float[] settingsRotateRect()  { return menuButtonRect(settingsTop() + 450f); }
     private float[] settingsResetRect()   { return menuButtonRect(settingsTop() + 600f); }
     private float[] settingsUpdateRect()  { return menuButtonRect(settingsTop() + 750f); }
-    private float[] settingsBackRect()    { return menuButtonRect(settingsTop() + 1000f); }
+    private float[] settingsBackRect()    { return menuButtonRect(settingsTop() + 1150f); }
     // Reset warning: CONFIRM and CANCEL, drawn below the warning text
     private float[] resetConfirmRect()    { return wideButtonRect(getHeight() * 0.70f); }
     private float[] resetCancelRect()     { return wideButtonRect(getHeight() * 0.70f + 150f); }
@@ -1051,13 +1088,19 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     // Stat menu: a panel with 3 offers and a CLOSE button
     private float[] statMenuPanelRect() {
         float top = getHeight() * 0.22f;
-        return new float[]{SHOP_MARGIN, top, getWidth() - SHOP_MARGIN, top + 760f};
+        return new float[]{SHOP_MARGIN, top, getWidth() - SHOP_MARGIN, top + 880f};
     }
 
     private float[] statOfferRect(int i) {
         float[] p = statMenuPanelRect();
         float top = p[1] + 175f + i * 140f;
         return new float[]{p[0] + 30f, top, p[2] - 30f, top + 120f};
+    }
+
+    // AUTO STAT toggle: sits between the offers and CLOSE
+    private float[] statAutoRect() {
+        float[] p = statMenuPanelRect();
+        return new float[]{p[0] + 30f, p[1] + 600f, p[2] - 30f, p[1] + 720f};
     }
 
     private float[] statCloseRect() {
@@ -1195,13 +1238,65 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             if (!updater.isBusy()) {
                 updater.start(status -> updateStatus = status);
             }
+        } else if (inside(gameSpeedSliderRect(), x, y)) {
+            // handled on touch-down (drag); nothing to do on release
         } else if (inside(settingsBackRect(), x, y)) {
             // Back returns to whichever menu opened settings: main menu, or still paused
             showSettings = false;
         }
     }
 
+    // Touch aiming: a touch on the play field (not on a HUD button or an open inventory) aims at that spot
+    // and fires while the finger stays down. Auto aim takes over again on release.
+    private boolean inAimZone(float x, float y) {
+        return y > 170f && y < getHeight() - 160f;
+    }
+
+    private void beginAim(float x, float y) {
+        aimPointerId = touchPointerId;
+        aimScreenX = x;
+        aimScreenY = y;
+    }
+
+    private void endAim() {
+        aimPointerId = -1;
+    }
+
+    private void endSettingsSlider() {
+        if (settingsSliderDragging) {
+            settingsSliderDragging = false;
+            saveUpgrades();
+        }
+    }
+
+    // ----- Game speed slider: five notches, step -2..2, speed = 3^(step/2) -> 0.33x .. 3x -----
+    private float[] gameSpeedSliderRect() { return menuButtonRect(settingsTop() + 900f); }
+
+    private float gameSpeedMultiplier() {
+        return (float) Math.pow(3.0, gameSpeedStep / 2.0);
+    }
+
+    // Sets the notch nearest to screen x (the track sits inside the button, with a margin at each end)
+    private void setGameSpeedFromX(float x) {
+        float[] r = gameSpeedSliderRect();
+        float pad = 60f;
+        float t = (x - (r[0] + pad)) / (r[2] - r[0] - 2f * pad);
+        int s = Math.round(t * 4f) - 2;
+        gameSpeedStep = Math.max(-2, Math.min(2, s));
+    }
+
+    private String gameSpeedLabel() {
+        float m = gameSpeedMultiplier();
+        return String.format(Locale.US, "GAME SPEED  %.2fx", m);
+    }
+
     private void handleHudClick(float x, float y) {
+        boolean onHud = inside(hudMenuRect(), x, y) || inside(hudStatRect(), x, y) || inside(hudShopRect(), x, y)
+                || inside(bagButtonRect(), x, y) || (inventoryOpen && inside(inventoryPanelRect(), x, y));
+        if (!onHud && inAimZone(x, y)) {
+            beginAim(x, y);
+            return;
+        }
         if (inside(hudMenuRect(), x, y)) {
             paused = true;
         } else if (inside(hudStatRect(), x, y)) {
@@ -1229,6 +1324,12 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 buyStatUpgrade(i);
                 return;
             }
+        }
+        if (inside(statAutoRect(), x, y)) {
+            buttonClickVibe();
+            statAutoSelect = !statAutoSelect;
+            saveUpgrades();
+            return;
         }
         if (inside(statCloseRect(), x, y)) {
             buttonClickVibe();
@@ -1354,7 +1455,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     // Cost of every level still missing from the character stats that are not maxed out yet
     private long unlockAllStatsCost() {
         long total = 0;
-        // One-time unlocks: the Damage Multiplier and Auto Placed
+        // One-time unlocks: the Damage Multiplier and Auto Placer
         if (!multiplierUnlocked) total += MULTIPLIER_UNLOCK_COST;
         if (!autoPlacedUnlocked) total += AUTO_UNLOCK_COST;
         for (int row : STAT_UPGRADE_ROWS) {
@@ -1375,7 +1476,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     }
 
     // Buys every missing level of the character stats, for the total from unlockAllStatsCost().
-    // Only stats are included: not the Damage Multiplier, consumables, field slots or Auto Placed.
+    // Only stats are included: not the Damage Multiplier, consumables, field slots or Auto Placer.
     private void unlockAllStats() {
         long cost = unlockAllStatsCost();
         if (cost <= 0) return;
@@ -1386,7 +1487,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         codeBits -= cost;
         codeBitsSpent += cost;
         multiplierUnlocked = true;
-        autoPlacedUnlocked = true;   // before the Auto Placed inventory levels, which need it
+        autoPlacedUnlocked = true;   // before the Auto Placer inventory levels, which need it
         for (int row : STAT_UPGRADE_ROWS) {
             while (rowLevel(row) < maxLevel(row)) rowLevelUp(row);
         }
@@ -1447,7 +1548,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             return (long) (25 * Math.pow(1.1, level));
         }
         long base = upgradeCost(level);
-        return row == GREED_ROW ? base * GREED_COST_MULTIPLIER : base;
+        // Greed also gets 25% dearer with each level
+        return row == GREED_ROW ? (long) (base * GREED_COST_MULTIPLIER * Math.pow(1.25, level)) : base;
     }
 
     private int rowLevel(int row) {
@@ -1528,7 +1630,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             return;
         }
         if (row == AUTO_HOLD_ROW && !autoPlacedUnlocked) {
-            showBanner("Unlock Auto Placed first");
+            showBanner("Unlock Auto Placer first");
             return;
         }
         int level = rowLevel(row);
@@ -1613,6 +1715,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         enemySpeedScale = 1f;
         enemyFlatBonus = 0f;
         nextZoomTime = ZOOM_INTERVAL;
+        nextSurgeTime = SURGE_INTERVAL;
+        surgeTimer = 0f;
         worldZoom = 1f;
         zoomFrom = 1f;
         zoomTo = 1f;
@@ -1713,9 +1817,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         if (bannerTimer > 0f) bannerTimer -= deltaTime;   // counts down in the shop too, so the banner shows above it
         if (showMenu || isGameOver || showUpgradeScreen || paused || tutorialActive || statMenuOpen || shopOpen) return;
 
+        deltaTime *= gameSpeedMultiplier();   // settings slider: everything in the round runs on this clock
         gameTime += deltaTime;
         if (gameTime - lastRunSaveTime >= RUN_SAVE_INTERVAL) saveRun();
-        long now = System.currentTimeMillis(); // only used for vibration throttling
 
         // ===== Shield Regeneration (with delay) =====
         float timeSinceDamage = gameTime - lastDamageGameTime;
@@ -1754,10 +1858,18 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         }
 
         // ===== Boss / Mini-Boss spawning =====
+        // A 4-minute surge starts only when a main boss is due at that mark. The surge begins after the
+        // boss check, so the boss clear event runs first and the horde that follows is not wiped out.
+        boolean mainBossDue = gameTime >= nextBossTime;
         handleBossSpawns();
+        if (gameTime >= nextSurgeTime) {
+            nextSurgeTime += SURGE_INTERVAL;
+            if (mainBossDue) surgeTimer = SURGE_TIME;
+        }
+        if (surgeTimer > 0f) surgeTimer = Math.max(0f, surgeTimer - deltaTime);
 
         // Difficulty scaling for normal enemies
-        float spawnRate = 1.2f + gameTime * 0.08f;
+        float spawnRate = (1.2f + gameTime * 0.08f) * (surgeTimer > 0f ? SURGE_SPAWN_MULT : 1f);
         float enemySpeed = ENEMY_BASE_SPEED + gameTime * ENEMY_SPEED_PER_SEC;
         float enemyHealth = 20f + gameTime * 3.5f;
 
@@ -1902,10 +2014,18 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
         // Aim: the aim angle turns smoothly toward the current target. The turn rate is tied to
         // movement speed (movementSpeed / playerRadius rad/s), so aiming and sliding scale together.
+        // A finger held on the field overrides auto-aim until it lifts (then auto-aim resumes).
         Enemy aimAt = pickTarget();
-        if (aimAt != null) {
-            float adx = aimAt.x - playerX;
-            float ady = aimAt.y - playerY;
+        boolean manualAim = aimPointerId != -1;
+        float adx = 0f, ady = 0f;
+        if (manualAim) {
+            adx = aimScreenX - homeX();   // the field scales about home, so screen offset = world direction
+            ady = aimScreenY - homeY();
+        } else if (aimAt != null) {
+            adx = aimAt.x - playerX;
+            ady = aimAt.y - playerY;
+        }
+        {
             if (adx != 0f || ady != 0f) {
                 float targetAngle = (float) Math.atan2(ady, adx);
                 float diff = targetAngle - aimAngle;
@@ -1925,7 +2045,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
         // Shooting: whenever FIRE is held or auto-fire is on, along the facing direction
         float attackInterval = 1f / attackSpeed;
-        if ((firePointerId != -1 || autoFire) && gameTime - lastAttackGameTime >= attackInterval) {
+        if ((firePointerId != -1 || autoFire || aimPointerId != -1) && gameTime - lastAttackGameTime >= attackInterval) {
             float speed = projectileSpeed;
             // Splitter: one stream plus one per splitter stack, spaced evenly around the player.
             // The first stream keeps the aim direction.
@@ -1948,7 +2068,6 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 projectiles.add(shot);
             }
             lastAttackGameTime = gameTime;
-            vibrateOnShot(now);
         }
 
         // Projectiles
@@ -2126,6 +2245,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             for (int v : roundKillsByType) rkt.put(v);
             o.put("roundKillsByType", rkt);
             o.put("mainBossSpawnCount", mainBossSpawnCount);
+            o.put("nextSurgeTime", nextSurgeTime);
+            o.put("surgeTimer", surgeTimer);
             o.put("damageMultiplier", damageMultiplier);
             o.put("nextMiniBossTime", nextMiniBossTime);
             o.put("nextBossTime", nextBossTime);
@@ -2230,6 +2351,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             roundBiggestHit = o.optDouble("roundBiggestHit", 0);
             roundCrits = o.optInt("roundCrits", 0);
             roundDodges = o.optInt("roundDodges", 0);
+            nextSurgeTime = (float) o.optDouble("nextSurgeTime", SURGE_INTERVAL);
+            surgeTimer = (float) o.optDouble("surgeTimer", 0f);
             Arrays.fill(roundKillsByType, 0);
             JSONArray rkt = o.optJSONArray("roundKillsByType");
             if (rkt != null) {
@@ -2389,6 +2512,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         statCodes++;
         saveUpgrades();
         showBanner("+1 Stat Code");
+        // AUTO STAT: spend the code on a random offer straight away instead of waiting for the menu
+        if (statAutoSelect && !statMenuOpen && statCodes >= STAT_CODE_COST) {
+            buyStatUpgrade(random.nextInt(STAT_OFFER_COUNT));
+        }
     }
 
     // Picks 3 different random stats for the stat menu. Rolled at run start, after a purchase and on load.
@@ -2495,9 +2622,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final int CONS_LIGHTNING = 0;
     private static final int CONS_GAS = 1;
     private static final int CONS_WALL = 2;
-    private static final int CONS_AUTO = 3;           // Auto Placed: places itself on the field where enemies crowd
+    private static final int CONS_AUTO = 3;           // Auto Placer: places itself on the field where enemies crowd
     private static final int CONS_COUNT = 4;
-    private static final String[] CONS_NAMES = {"Lightning Tower", "Gas Tower", "Spiked Wall", "Auto Placed"};
+    private static final String[] CONS_NAMES = {"Lightning Tower", "Gas Tower", "Spiked Wall", "Auto Placer"};
     private static final long AUTO_UNLOCK_COST = 5000000L;     // upgrade shop, once
     private static final long AUTO_PLACED_COST = 1000000L;     // run shop, per item
     private static final long AUTO_HOLD_COST_BASE = 1000000L;  // level 1 costs this, then x10 per level
@@ -2581,7 +2708,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         float size = 1f;     // area / length multiplier, fixed when placed
         float dmgMult = 1f;  // damage multiplier, fixed when placed
         int chainJumps;      // lightning: enemies it can chain to after the first hit
-        // Auto Placed only: the tower type it holds, how many it holds, whether it has been fed,
+        // Auto Placer only: the tower type it holds, how many it holds, whether it has been fed,
         // and the tower it placed last (re-placed when that one decays)
         int stored = -1;
         boolean fed = false;
@@ -2645,7 +2772,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         return base + consumableHoldLevel[type];
     }
 
-    // Run shop price: Auto Placed costs more than the other consumables
+    // Run shop price: Auto Placer costs more than the other consumables
     private long consumableCost(int type) {
         return type == CONS_AUTO ? AUTO_PLACED_COST : CONS_COST;
     }
@@ -2826,15 +2953,15 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         }
         // Nothing left of this type in the inventory: the placer destroys itself
         placedItems.remove(a);
-        showBanner("Auto Placed ran out of " + CONS_NAMES[a.stored]);
+        showBanner("Auto Placer ran out of " + CONS_NAMES[a.stored]);
     }
 
-    // Drops a tower from the inventory onto an Auto Placed. The tower is consumed: the placer takes its type,
+    // Drops a tower from the inventory onto an Auto Placer. The tower is consumed: the placer takes its type,
     // and that tower goes straight down as the placer's first tower. Replacements come from the inventory.
     // An auto placer is bound to one tower type for its life, so later drops are refused.
     private void feedAutoPlacer(Placed a, int type) {
         if (a.fed) {
-            showBanner("Auto Placed already uses " + CONS_NAMES[a.stored]);
+            showBanner("Auto Placer already uses " + CONS_NAMES[a.stored]);
             return;
         }
         if (consumableInventory[type] <= 0) return;
@@ -2845,7 +2972,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         placedItems.add(tower);
         a.child = tower;
         roundConsumablesPlaced++;
-        showBanner("Auto Placed takes " + CONS_NAMES[type] + " from your inventory");
+        showBanner("Auto Placer takes " + CONS_NAMES[type] + " from your inventory");
         saveRun();
     }
 
@@ -2889,11 +3016,11 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         if (y < HUD_BOTTOM || y > inventoryPanelRect()[1] || inside(bagButtonRect(), x, y)) return;
         float wx = homeX() + (x - homeX()) / worldZoom;
         float wy = homeY() + (y - homeY()) / worldZoom;
-        // Dropped onto an Auto Placed: the tower is consumed into it instead of placed on the field
+        // Dropped onto an Auto Placer: the tower is consumed into it instead of placed on the field
         Placed placer = autoPlacerAt(wx, wy);
         if (placer != null) {
             if (type == CONS_AUTO) {
-                showBanner("Auto Placed cannot consume another Auto Placed");
+                showBanner("Auto Placer cannot consume another Auto Placer");
                 return;
             }
             feedAutoPlacer(placer, type);
@@ -2969,7 +3096,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     private void buyConsumable(int type) {
         if (type == CONS_AUTO && !autoPlacedUnlocked) {
-            showBanner("Unlock Auto Placed in the upgrade shop first");
+            showBanner("Unlock Auto Placer in the upgrade shop first");
             return;
         }
         long cost = consumableCost(type);
@@ -3866,6 +3993,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                     + runStatEffect(stat, runStatStacks[stat] + 1), r[0] + 30f, r[1] + 92f, smallText);
         }
 
+        drawButton(canvas, statAutoRect(), "AUTO STAT: " + (statAutoSelect ? "ON" : "OFF"));
         drawButton(canvas, statCloseRect(), "CLOSE");
     }
 
@@ -4718,6 +4846,24 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             smallText.setTextSize(30f);
             drawCenteredText(canvas, updateStatus, settingsUpdateRect()[3] + 50f, smallText);
         }
+
+        // Game speed slider: five notches (step -2..2), knob shows the current one
+        float[] sr = gameSpeedSliderRect();
+        float sx0 = sr[0] + 60f, sx1 = sr[2] - 60f, trackY = sr[1] + 90f;
+        smallText.setTextSize(34f);
+        drawCenteredText(canvas, gameSpeedLabel(), sr[1] + 36f, smallText);
+        Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        trackPaint.setColor(0xFF5A6B80);
+        trackPaint.setStrokeWidth(8f);
+        canvas.drawLine(sx0, trackY, sx1, trackY, trackPaint);
+        for (int i = 0; i <= 4; i++) {
+            float nx = sx0 + (sx1 - sx0) * i / 4f;
+            canvas.drawLine(nx, trackY - 18f, nx, trackY + 18f, trackPaint);
+        }
+        Paint knobPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        knobPaint.setColor(0xFFFFFFFF);
+        canvas.drawCircle(sx0 + (sx1 - sx0) * (gameSpeedStep + 2) / 4f, trackY, 22f, knobPaint);
+
         drawButton(canvas, settingsBackRect(), "BACK");
     }
 
