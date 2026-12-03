@@ -69,7 +69,7 @@ Main Bosses cycle in order: Toxic, Healer, Colossus, Toxic, ...
 ## Timed Scaling
 
 - **Every 3 minutes:** enemy movement speed is halved. The speed lost is added as a flat amount to every enemy's health, contact damage and reward (alive and new enemies). Speed and size are not changed. Regular enemies also shift to a new colour palette at each step, so you can see the change.
-- **Every 4 minutes:** the arena zooms out 5% around the player. Everything looks smaller and the play area grows. The zoom stops at 50%.
+- **Every 4 minutes:** the arena zooms out 5% around the player over 3 seconds. Everything looks smaller and the play area grows. The zoom stops at 50%.
 
 ## Run Drops (removed when the run ends)
 
@@ -108,7 +108,7 @@ Stat Codes and run stat boosts are lost when you die.
 
 | Legendary | Effect |
 |-----------|--------|
-| Bounce    | Shots bounce off the screen edges. Each stack adds one bounce before a shot disappears. |
+| Bounce    | Shots bounce off the screen edges, at a slightly varied angle (up to about 9 degrees). Each stack adds one bounce before a shot disappears. |
 | Pierce    | Shots pass through enemies, dealing one hit to each. Each stack adds one more enemy. |
 | Splitter  | Each volley fires one extra stream per stack, spaced evenly around the player. |
 
@@ -116,9 +116,9 @@ Stat Codes and run stat boosts are lost when you die.
 
 | Synergy   | Pair              | Effect |
 |-----------|-------------------|--------|
-| Ricochet  | Bounce + Pierce   | A bounce clears the shot's memory, so it can hit enemies it already passed |
+| Ricochet  | Bounce + Pierce   | After a shot pierces an enemy, it bounces off that enemy (uses one bounce) |
 | Crossfire | Bounce + Splitter | Each extra splitter stream gets +1 bounce |
-| Barrage   | Pierce + Splitter | Each extra splitter stream gets +1 pierce |
+| Barrage   | Pierce + Splitter | When a shot pierces an enemy, it splits in two. The copy turns slightly away and cannot split again |
 
 ## Consumables (bought in the round)
 
@@ -130,8 +130,8 @@ Tap the **bag** button (top right) to open the inventory. Press an item, drag it
 |-----------------|--------|-------|
 | Lightning Tower | Zaps the nearest enemy within 280px every 0.8s. The zap chains once to the nearest enemy within 200px. Each zap does 2x your damage. | 5s |
 | Gas Tower       | Damages every enemy within 210px each second, at 0.6x your damage per second. | 5s |
-| Spiked Wall     | A 260px wall across the line from you to where you dropped it. An enemy that touches it dies and counts as a kill. Breaks after 2 kills. | Until broken |
-| Auto Placed     | Drop it on the field to place an auto placer. Drag a tower (Lightning, Gas, Spiked Wall) from your inventory onto it: that tower is consumed and the placer takes on its type. The placer places one tower of that type right away, and pulls every replacement from your inventory of that type each time the last one it placed decays. When that inventory slot is empty at that moment, the placer decays. It cannot consume another Auto Placed. An unfed placer decays after 5s. Costs 1,000,000 Code Bits in the run shop. Unlock it in the upgrade shop for 5,000,000 Code Bits. | Per tower |
+| Spiked Wall     | A 260px wall across the line from you to where you dropped it. An enemy that touches it dies and counts as a kill. Breaks after 2 kills, plus 2 per Spiked Wall power upgrade. | Until broken |
+| Auto Placed     | Drop it on the field to place an auto placer. Drag a tower (Lightning, Gas, Spiked Wall) from your inventory onto it: that tower is consumed and the placer takes on its type. The placer places one tower of that type right away, and pulls every replacement from your inventory of that type each time the last one it placed decays. When that inventory slot is empty at that moment, the placer decays. It cannot consume another Auto Placed. An unfed placer places nothing and waits on the field until you feed it. Costs 1,000,000 Code Bits in the run shop. Unlock it in the upgrade shop for 5,000,000 Code Bits. | Per tower |
 
 Kills from consumables give the same rewards as a shot kill.
 
@@ -145,7 +145,7 @@ Kills from consumables give the same rewards as a shot kill.
 |---------|-----------|
 | Lightning Tower power | +1 chain jump, +20% AoE (targeting) range, +50% damage, +5s duration |
 | Gas Tower power | +20% area, +50% damage, +5s duration |
-| Spiked Wall power | +20% length (the wall has no duration or chain) |
+| Spiked Wall power | +20% length, +2 kills before it breaks (the wall has no duration or chain) |
 | Lightning / Gas / Wall Hold | +1 towers held of that type (base 3) |
 | Field Slots | +1 consumable placed at once across all types (base 3) |
 

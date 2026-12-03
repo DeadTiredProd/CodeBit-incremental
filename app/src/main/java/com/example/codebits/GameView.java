@@ -346,7 +346,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             "Run upgrades are listed above the bottom buttons: legendaries, stat boosts and synergies. Bounce: shots bounce off edges. Pierce: shots pass through enemies. Splitter: extra streams fire around you.",
             "A crit that kills leaves an X where the enemy died: white for crit, yellow for super crit, red for hyper crit. Crit above 100% becomes Super Crit (x2). Super Crit above 100% becomes Hyper Crit (x3).",
             "Every 3 minutes enemies halve their speed and gain flat health, damage and reward, and their colour changes. Every 4 minutes the arena zooms out. Timer and enemy strength are on the bottom row of the top bar.",
-            "Tap SHOP to buy consumables. Lightning Tower zaps and chains. Gas Tower damages everything in its area. Spiked Wall kills what touches it and breaks after 2 kills. Auto Placed is unlocked in the upgrade shop.",
+            "Tap SHOP to buy consumables. Lightning Tower zaps and chains. Gas Tower damages everything in its area. Spiked Wall kills what touches it and breaks after 2 kills (more with upgrades). Auto Placed is unlocked in the upgrade shop.",
             "Tap the bag (top right) to open the inventory. Drag an item onto the field and let go to place it. Towers last 5 seconds. Drop a tower onto a placed Auto Placed to store it.",
             "Tap MENU (bottom left) to pause. Leaving to the main menu saves your run, and CONTINUE RUN picks it up. Only a death ends a run. HUD SIZE in SETTINGS scales the text and buttons."
     };
@@ -443,8 +443,12 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final float ZOOM_INTERVAL = 240f;
     private static final float ZOOM_STEP = 0.95f;
     private static final float ZOOM_MIN = 0.5f;
+    private static final float ZOOM_ANIM_TIME = 3f;     // the zoom eases from the old value to the new one over this many seconds
     private float nextZoomTime = ZOOM_INTERVAL;
     private float worldZoom = 1f;
+    private float zoomFrom = 1f;        // zoom when the current easing started
+    private float zoomTo = 1f;          // zoom the current easing is heading for
+    private float zoomAnimTime = ZOOM_ANIM_TIME;   // seconds into the current easing (done once it reaches ZOOM_ANIM_TIME)
 
     private final List<Projectile> projectiles = new ArrayList<>();
     private final List<EnemyShot> enemyShots = new ArrayList<>();   // Toxic poison orbs in flight
@@ -1430,6 +1434,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         enemyFlatBonus = 0f;
         nextZoomTime = ZOOM_INTERVAL;
         worldZoom = 1f;
+        zoomFrom = 1f;
+        zoomTo = 1f;
+        zoomAnimTime = ZOOM_ANIM_TIME;
         clearConsumables();
 
         // Reset boss timers
@@ -1550,9 +1557,15 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             nextEnemyScaleTime += ENEMY_SCALE_INTERVAL;
         }
         if (gameTime >= nextZoomTime) {
-            worldZoom = Math.max(ZOOM_MIN, worldZoom * ZOOM_STEP);
+            zoomFrom = worldZoom;
+            zoomTo = Math.max(ZOOM_MIN, zoomTo * ZOOM_STEP);
+            zoomAnimTime = 0f;
             nextZoomTime += ZOOM_INTERVAL;
             showBanner("The arena grows");
+        }
+        if (zoomAnimTime < ZOOM_ANIM_TIME) {
+            zoomAnimTime = Math.min(ZOOM_ANIM_TIME, zoomAnimTime + deltaTime);
+            worldZoom = zoomFrom + (zoomTo - zoomFrom) * (zoomAnimTime / ZOOM_ANIM_TIME);
         }
 
         // ===== Boss / Mini-Boss spawning =====
@@ -1752,6 +1765,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
         // Projectiles
         Iterator<Projectile> projIt = projectiles.iterator();
+        List<Projectile> spawnedShots = new ArrayList<>();   // Barrage copies, added after the loop
         while (projIt.hasNext()) {
             Projectile p = projIt.next();
             float startX = p.x;
@@ -1804,6 +1818,21 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 // Pierce: the shot keeps flying until its pierce stacks are used up
                 if (p.piercesLeft > 0) {
                     p.piercesLeft--;
+                    // Barrage (Pierce + Splitter): a piercing shot splits in two. The copy cannot split again.
+                    if (!p.isCopy && legendaryStacks[LEG_PIERCE] > 0 && legendaryStacks[LEG_SPLITTER] > 0) {
+                        Projectile copy = new Projectile(p.x, p.y, p.vx, p.vy, p.target);
+                        copy.isCopy = true;
+                        copy.bouncesLeft = p.bouncesLeft;
+                        copy.piercesLeft = p.piercesLeft;
+                        copy.struck.addAll(p.struck);
+                        rotateVelocity(copy, random.nextBoolean() ? BARRAGE_SPREAD : -BARRAGE_SPREAD);
+                        spawnedShots.add(copy);
+                    }
+                    // Ricochet (Bounce + Pierce): after piercing an enemy, the shot bounces off it
+                    if (legendaryStacks[LEG_BOUNCE] > 0 && legendaryStacks[LEG_PIERCE] > 0 && p.bouncesLeft > 0) {
+                        bounceOffEnemy(p, hit);
+                        p.bouncesLeft--;
+                    }
                 } else {
                     projIt.remove();
                 }
@@ -1815,12 +1844,53 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             } else if (p.bouncesLeft > 0 && bounceOffEdge(p)) {
                 // Bounce: reflected back onto the screen, costs one bounce stack
                 p.bouncesLeft--;
-                // Ricochet (Bounce + Pierce): a bounce clears the shot's memory, so it can hit enemies again
-                if (legendaryStacks[LEG_BOUNCE] > 0 && legendaryStacks[LEG_PIERCE] > 0) p.struck.clear();
             } else if (p.x < worldLeft() - 50 || p.x > worldRight() + 50 || p.y < worldTop() - 50 || p.y > worldBottom() + 50) {
                 projIt.remove();
             }
         }
+        projectiles.addAll(spawnedShots);
+    }
+
+    // Reflects a shot off the enemy it just pierced. The normal runs from the enemy's centre out to the shot.
+    private void bounceOffEnemy(Projectile p, Enemy e) {
+        float nx = p.x - e.x;
+        float ny = p.y - e.y;
+        float len = (float) Math.sqrt(nx * nx + ny * ny);
+        if (len < 1e-3f) return;
+        nx /= len;
+        ny /= len;
+        float dot = p.vx * nx + p.vy * ny;
+        if (dot >= 0f) return;   // already heading away from the enemy
+        p.vx -= 2f * dot * nx;
+        p.vy -= 2f * dot * ny;
+        // Keep the shot just outside the enemy so it does not overlap it again
+        p.x = e.x + nx * (e.radius + PROJECTILE_RADIUS);
+        p.y = e.y + ny * (e.radius + PROJECTILE_RADIUS);
+        jitterVelocity(p, nx, ny);
+    }
+
+    // Turns a shot's direction by a random small angle (up to BOUNCE_JITTER) after a bounce.
+    // The turn is skipped if it would send the shot back into the side it bounced off.
+    // keepX, keepY: the side the shot must keep heading toward (dot product must stay positive)
+    private void jitterVelocity(Projectile p, float keepX, float keepY) {
+        float angle = (random.nextFloat() * 2f - 1f) * BOUNCE_JITTER;
+        float c = (float) Math.cos(angle);
+        float s = (float) Math.sin(angle);
+        float nvx = p.vx * c - p.vy * s;
+        float nvy = p.vx * s + p.vy * c;
+        if (nvx * keepX + nvy * keepY <= 0f) return;
+        p.vx = nvx;
+        p.vy = nvy;
+    }
+
+    // Turns a shot's direction by a fixed angle (used for the Barrage copy)
+    private void rotateVelocity(Projectile p, float angle) {
+        float c = (float) Math.cos(angle);
+        float s = (float) Math.sin(angle);
+        float nvx = p.vx * c - p.vy * s;
+        float nvy = p.vx * s + p.vy * c;
+        p.vx = nvx;
+        p.vy = nvy;
     }
 
     // ===== Run save: a run in progress survives closing the app. Only a death ends it. =====
@@ -1867,6 +1937,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             o.put("enemyFlatBonus", enemyFlatBonus);
             o.put("nextZoomTime", nextZoomTime);
             o.put("worldZoom", worldZoom);
+            o.put("zoomFrom", zoomFrom);
+            o.put("zoomTo", zoomTo);
+            o.put("zoomAnimTime", zoomAnimTime);
             o.put("bossBaseBonus", bossBaseBonus);
             JSONArray inv = new JSONArray();
             for (int v : consumableInventory) inv.put(v);
@@ -1975,6 +2048,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             enemyFlatBonus = (float) o.optDouble("enemyFlatBonus", 0.0);
             nextZoomTime = (float) o.optDouble("nextZoomTime", (zoomSteps + 1) * ZOOM_INTERVAL);
             worldZoom = (float) o.optDouble("worldZoom", Math.max(ZOOM_MIN, Math.pow(ZOOM_STEP, zoomSteps)));
+            zoomFrom = (float) o.optDouble("zoomFrom", worldZoom);
+            zoomTo = (float) o.optDouble("zoomTo", worldZoom);
+            zoomAnimTime = (float) o.optDouble("zoomAnimTime", ZOOM_ANIM_TIME);
 
             // Consumables and the boss clear bonus (saves from before these existed start empty)
             bossBaseBonus = (float) o.optDouble("bossBaseBonus", 0.0);
@@ -2222,7 +2298,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final String[] CONS_DESCRIPTIONS = {
             "Zaps the nearest enemy every 0.8s. The zap chains once to a nearby enemy. Lasts 5s.",
             "Damages every enemy inside its area each second. Lasts 5s.",
-            "An enemy that touches it dies and counts as a kill. Breaks after 2 kills.",
+            "An enemy that touches it dies and counts as a kill. Breaks after 2 kills, plus 2 per Spiked Wall power upgrade.",
             "Drop it on the field, then drag other towers onto it to store them. It re-places a stored tower each time one decays. It decays when it has none left."};
     private static final int CONS_COST = 1000;
     private static final int CONS_BASE_HELD = 3;      // per type, in the inventory (+1 per hold upgrade)
@@ -2241,6 +2317,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final float WALL_HALF_LENGTH = 130f;
     private static final float WALL_THICKNESS = 14f;
     private static final int WALL_KILLS = 2;
+    private static final int WALL_KILLS_PER_LEVEL = 2;    // each Spiked Wall power level adds this many kills
+    private static final float BOUNCE_JITTER = 0.15f;     // radians (about 9 degrees) either way, on each bounce
+    private static final float BARRAGE_SPREAD = 0.2f;     // radians the Barrage copy turns away from the original
     private static final float HUD_BOTTOM = 140f;         // drops above this line land in the HUD, so they cancel
 
     private final int[] consumableInventory = new int[CONS_COUNT];
@@ -2308,6 +2387,12 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     private float consumableDamageMult(int type) {
         return 1f + CONS_DAMAGE_PER_LEVEL * consumableLevel[type];
+    }
+
+    // Kills a Spiked Wall lasts through: the base plus the wall power upgrades. Upgrades only happen between runs,
+    // so this is the same for every wall in a run.
+    private int wallMaxKills() {
+        return WALL_KILLS + WALL_KILLS_PER_LEVEL * consumableLevel[CONS_WALL];
     }
 
     // Towers last 5s plus 5s per power level. The wall has no timer.
@@ -2434,7 +2519,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         for (Placed w : placedItems) {
             if (w.type != CONS_WALL) continue;
             for (Enemy e : new ArrayList<>(enemies)) {
-                if (w.kills >= WALL_KILLS) break;
+                if (w.kills >= wallMaxKills()) break;
                 if (invulnerable(e)) continue;
                 if (distToSegment(e.x, e.y, w.x, w.y, w.x2, w.y2) < e.radius + WALL_THICKNESS) {
                     registerKill(e);
@@ -2446,7 +2531,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         Iterator<Placed> wallIt = placedItems.iterator();
         while (wallIt.hasNext()) {
             Placed w = wallIt.next();
-            if (w.type == CONS_WALL && w.kills >= WALL_KILLS) wallIt.remove();
+            if (w.type == CONS_WALL && w.kills >= wallMaxKills()) wallIt.remove();
         }
     }
 
@@ -2491,15 +2576,11 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     // Auto placer, once per frame. While the tower it placed last is still on the field, it waits.
     // When that tower is gone it pulls the next one from the inventory slot of its type. If that slot is
-    // empty, the placer removes itself. An unfed placer has no type yet and removes itself when its timer runs out.
+    // empty, the placer removes itself. An unfed placer has no type yet, so it places nothing and never removes itself.
     private void updateAutoPlacer(Placed a, float dt) {
         if (a.child != null && placedItems.contains(a.child)) return;
         a.child = null;
-        if (!a.fed) {
-            a.timeLeft -= dt;
-            if (a.timeLeft <= 0f) placedItems.remove(a);
-            return;
-        }
+        if (!a.fed) return;   // waits, idle, until a tower is dropped on it
         if (consumableInventory[a.stored] > 0) {
             consumableInventory[a.stored]--;
             Placed tower = makePlaced(a.stored, a.x, a.y);
@@ -2895,28 +2976,43 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         if (p.x < left && p.vx < 0f) {
             p.x = 2f * left - p.x;
             p.vx = -p.vx;
+            jitterVelocity(p, 1f, 0f);
             bounced = true;
         } else if (p.x > right && p.vx > 0f) {
             p.x = 2f * right - p.x;
             p.vx = -p.vx;
+            jitterVelocity(p, -1f, 0f);
             bounced = true;
         }
         if (p.y < top && p.vy < 0f) {
             p.y = 2f * top - p.y;
             p.vy = -p.vy;
+            jitterVelocity(p, 0f, 1f);
             bounced = true;
         } else if (p.y > bottom && p.vy > 0f) {
             p.y = 2f * bottom - p.y;
             p.vy = -p.vy;
+            jitterVelocity(p, 0f, -1f);
             bounced = true;
         }
         return bounced;
     }
 
+    // The largest text size up to 'size' at which 'text' fits the screen width (with a 32 px margin each side)
+    private float fitTextSize(String text, float size) {
+        float maxW = getWidth() - 64f;
+        smallText.setTextSize(size);
+        float w = smallText.measureText(text);
+        if (w <= maxW) return size;
+        return Math.max(14f, size * maxW / w);
+    }
+
     // Shows the run drops under the HUD, plus a short banner when something new drops
     private void drawRunDrops(Canvas canvas) {
         // Buff line: sits in the inventory's spot when closed, and moves above the panel when it is open
-        float target = inventoryOpen ? inventoryPanelRect()[1] - 36f : inventoryPanelRect()[1] + 14f;
+        // Closed: about 1 cm lower than before. 1 inch is 160 dp, so 1 cm is about 63 dp, converted to pixels here.
+        float cmInPx = 63f * getResources().getDisplayMetrics().density;
+        float target = inventoryOpen ? inventoryPanelRect()[1] - 36f : inventoryPanelRect()[1] + 14f + cmInPx;
         if (!buffLineReady) {
             buffLineY = target;
             buffLineReady = true;
@@ -2933,13 +3029,13 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             }
         }
         if (sb.length() > 0) {
-            smallText.setTextSize(24f * hudTextScale());
+            smallText.setTextSize(fitTextSize(sb.toString().trim(), 24f * hudTextScale()));
             smallText.setColor(COLOR_TEXT);
             canvas.drawText(sb.toString().trim(), 32f, buffLineY, smallText);
         }
         String synergies = synergyList();
         if (!synergies.isEmpty()) {
-            smallText.setTextSize(24f * hudTextScale());
+            smallText.setTextSize(fitTextSize("Synergy: " + synergies, 24f * hudTextScale()));
             smallText.setColor(Color.parseColor("#FFB74D"));
             canvas.drawText("Synergy: " + synergies, 32f, buffLineY + 28f, smallText);
             smallText.setColor(COLOR_TEXT);
@@ -3783,7 +3879,17 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     }
 
     private void drawTutorialOverlay(Canvas canvas) {
-        canvas.drawRect(0, 0, getWidth(), getHeight(), dimPaint);
+        // Dim everything except the HUD piece this page is about, so that piece shows at full brightness
+        float[] hole = TUTORIAL_TARGETS[tutorialPage] == TGT_NONE ? null : tutorialTargetRect(TUTORIAL_TARGETS[tutorialPage]);
+        if (hole == null) {
+            canvas.drawRect(0, 0, getWidth(), getHeight(), dimPaint);
+        } else {
+            float l = hole[0] - 10f, t = hole[1] - 10f, r = hole[2] + 10f, b = hole[3] + 10f;
+            canvas.drawRect(0, 0, getWidth(), t, dimPaint);            // above
+            canvas.drawRect(0, b, getWidth(), getHeight(), dimPaint);  // below
+            canvas.drawRect(0, t, l, b, dimPaint);                     // left
+            canvas.drawRect(r, t, getWidth(), b, dimPaint);            // right
+        }
         float[] p = tutorialPanelRect();
         canvas.drawRoundRect(p[0], p[1], p[2], p[3], 24f, 24f, shopPanelPaint);
         canvas.drawRoundRect(p[0], p[1], p[2], p[3], 24f, 24f, shopBorderPaint);
@@ -4220,7 +4326,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             case 11: return String.format("Dmg: x%.1f", critDamage);
             case ROW_CONS_POWER: return "Chains " + consumableChainCount() + ", " + (int) consumableDuration(CONS_LIGHTNING) + "s";
             case ROW_CONS_POWER + 1: return "Area " + Math.round(GAS_RADIUS * consumableSizeMult(CONS_GAS)) + ", " + (int) consumableDuration(CONS_GAS) + "s";
-            case ROW_CONS_POWER + 2: return "Length " + Math.round(2f * WALL_HALF_LENGTH * consumableSizeMult(CONS_WALL));
+            case ROW_CONS_POWER + 2: return "Length " + Math.round(2f * WALL_HALF_LENGTH * consumableSizeMult(CONS_WALL)) + ", " + wallMaxKills() + " kills";
             case ROW_CONS_HOLD: return "Holds " + consumableHoldMax(CONS_LIGHTNING);
             case ROW_CONS_HOLD + 1: return "Holds " + consumableHoldMax(CONS_GAS);
             case ROW_CONS_HOLD + 2: return "Holds " + consumableHoldMax(CONS_WALL);
@@ -4329,6 +4435,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         public int bouncesLeft = 0;  // Bounce stacks still available for this shot
         public int piercesLeft = 0;  // Pierce stacks still available for this shot
         public final List<Enemy> struck = new ArrayList<>();   // enemies already hit by this shot
+        public boolean isCopy = false;   // a Barrage copy: it cannot split again
 
         public Projectile(float x, float y, float vx, float vy, Enemy target) {
             this.x = x;
