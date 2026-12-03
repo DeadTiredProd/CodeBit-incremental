@@ -94,7 +94,7 @@ Drops last for one run only. They are cleared when the run ends, so the next run
 | Health Regen      | +1 HP per minute (flat) |
 | Greed             | +25% Code Bits per kill |
 | Dmg Multiplier    | +1.0 damage multiplier. Rare: each offer slot has a 5% chance to show it, at most one per menu |
-| Dodge             | +10 percentage points of dodge chance per stack (see **Dodge** below) |
+| Dodge             | Dodge chance per stack, with diminishing returns: the first stacks add about 10 points each, and the total from stacks never reaches 49% (see **Dodge** below) |
 
 Stat Codes and run stat boosts are lost when you die.
 
@@ -137,7 +137,7 @@ Kills from consumables give the same rewards as a shot kill.
 
 **Feedback:** a crit that kills leaves an X where the enemy died (white for crit, yellow for super crit, red for hyper crit). If the enemy died off screen, the X sits on the screen edge nearest to where it died. A successful dodge shakes your character and shows **DODGE** above it.
 
-**Dodge:** a contact hit can be dodged. Dodge chance comes from the Dodge upgrade (5% per level, max 50%) plus the Dodge stat code (+10 points per stack). A dodge needs at least the dodge cost in stamina, and it costs that much stamina when it succeeds. The enemy still disappears.
+**Dodge:** a contact hit can be dodged. Dodge chance comes from the Dodge upgrade (5% per level, max 50%) plus the Dodge stat code. Each Dodge stat code adds less than the one before, and the stat code's total approaches 49% without reaching it, so dodge chance never reaches 100%. A dodge needs at least the dodge cost in stamina, and it costs that much stamina when it succeeds. The enemy still disappears.
 
 **Consumable upgrades** (UPGRADE SHOP, after death). Each row goes up to level 10. Costs rise with each level (400 Code Bits, then x1.6 per level).
 
@@ -177,17 +177,21 @@ Each consumable has its own hold upgrade, so the three inventories grow separate
 
 ## Cosmetics
 
-Main menu > **COSMETICS** changes how your character looks. The shop must be unlocked first for **10,000,000,000 Code Bits**. After that:
+Main menu > **COSMETICS** changes how things look. The shop must be unlocked first for **10,000,000,000 Code Bits**. It has three tabs:
 
-- **Shapes:** Circle (the original, owned from the start), Star, Square, Crescent, Spiral. Each costs **1,000,000,000 Code Bits**.
-- **Colours:** Blue (the original, owned from the start), Black, White, Green, Pink. Each costs **1,000,000,000 Code Bits**.
+- **PLAYER:** shape (Circle, Star, Square, Crescent, Spiral) and colour (Blue, Black, White, Green, Pink). Circle and Blue are owned from the start.
+- **BACKGROUND:** six dark background colours (Midnight, Charcoal, Plum, Forest, Slate, Maroon). Midnight is owned from the start.
+- **ENEMIES:** pick an enemy type (Normal, Mini-Boss, Boss, Tank, Runner, Exploder), then its shape. Enemies keep their colour palette, so only the shape can be chosen.
 
-Tap an item you have not bought to buy it, then tap it again to equip it. Buying does not equip it. Black characters get a light outline so they stay visible on the dark background. Cosmetics are kept when you die.
+Each shape, colour and background costs **1,000,000,000 Code Bits**. Tap an item you have not bought to buy it, then tap it again to equip it. Buying does not equip it. Black characters get a light outline so they stay visible on the dark background. Cosmetics are kept when you die.
+
+Non-circle player shapes turn to face your aim. **SETTINGS > COSMETIC AIM SPIN** turns this on or off.
 
 ## Controls
 
 - Fully automatic combat
 - **SETTINGS > HUD SIZE:** SMALL, DEFAULT (the original size) or LARGE. Text and buttons scale separately.
+- **PAUSE > NEW RUN:** ends the current run now. It takes you to the end-of-round screen with that run's stats, the same as a death.
 - **FIRE:** hold to shoot. Tap to turn **AUTO** on or off. AUTO keeps firing after you let go, and stays on when a menu is open.
 - **STAT:** spend a Stat Code on a random stat (3 offers)
 - **SHOP:** buy consumables (the round pauses while open)
