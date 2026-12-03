@@ -108,7 +108,7 @@ Stat Codes and run stat boosts are lost when you die.
 
 | Legendary | Effect |
 |-----------|--------|
-| Bounce    | Shots bounce off the screen edges, at a slightly varied angle (up to about 9 degrees). Each stack adds one bounce before a shot disappears. |
+| Bounce    | Shots bounce off the screen edges, at a varied angle (up to about 20 degrees). Each stack adds one bounce before a shot disappears. |
 | Pierce    | Shots pass through enemies, dealing one hit to each. Each stack adds one more enemy. |
 | Splitter  | Each volley fires one extra stream per stack, spaced evenly around the player. |
 
@@ -175,6 +175,15 @@ Each consumable has its own hold upgrade, so the three inventories grow separate
 - Most stats: higher level = higher value (×1.5 each level)
 - **Regen Delay**: higher level = *shorter* delay (÷1.5 each level)
 
+## Cosmetics
+
+Main menu > **COSMETICS** changes how your character looks. The shop must be unlocked first for **10,000,000,000 Code Bits**. After that:
+
+- **Shapes:** Circle (the original, owned from the start), Star, Square, Crescent, Spiral. Each costs **1,000,000,000 Code Bits**.
+- **Colours:** Blue (the original, owned from the start), Black, White, Green, Pink. Each costs **1,000,000,000 Code Bits**.
+
+Tap an item you have not bought to buy it, then tap it again to equip it. Buying does not equip it. Black characters get a light outline so they stay visible on the dark background. Cosmetics are kept when you die.
+
 ## Controls
 
 - Fully automatic combat
@@ -183,7 +192,7 @@ Each consumable has its own hold upgrade, so the three inventories grow separate
 - **STAT:** spend a Stat Code on a random stat (3 offers)
 - **SHOP:** buy consumables (the round pauses while open)
 - **Bag:** open or close the inventory. Drag items onto the field to place them
-- After death → upgrade shop. Swipe left for the **RUN STATS** page (time survived, kills by type, Code Bits earned, stat upgrades, legendaries, consumables placed, enemy strength). Swipe right to go back. The pips at the bottom show the current page
+- After death → upgrade shop. Swipe left for the **RUN STATS** page (time survived, kills and kills per minute, kills by type, exploders, boss kills, damage dealt and taken, biggest hit, crit hits, dodges, Code Bits earned, stat upgrades, legendaries, consumables placed, enemy speed and arena zoom). Swipe right to go back. The pips at the bottom show the current page
 - Tap upgrades to spend Code Bits
 - Drag inside the shop border to scroll the upgrade list
 - Tap an upgrade to buy it once. Hold it to keep buying

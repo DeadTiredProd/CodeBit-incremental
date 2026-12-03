@@ -223,7 +223,13 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private boolean showMenu = true;            // main menu shown on launch
     private boolean showSettings = false;       // settings screen (main menu or pause menu)
     private boolean showStats = false;          // stats screen inside the main menu
-    private boolean showCharacter = false;      // character / upgrade screen inside the main menu
+    private boolean showCharacter = false;
+    private boolean showCosmetics = false;      // cosmetics screen (shape and colour of the player)
+    private boolean cosmeticsUnlocked = false;  // the cosmetics shop itself must be bought first
+    private int shapeOwned = 1 << PLAYER_SHAPE_CIRCLE;                 // bit per shape bought
+    private int colorOwned = 1 << PLAYER_COLOR_BLUE;                   // bit per colour bought
+    private int shapeChoice = PLAYER_SHAPE_CIRCLE;                     // shape the player is drawn as
+    private int colorChoice = PLAYER_COLOR_BLUE;                       // colour the player is drawn in      // character / upgrade screen inside the main menu
     private boolean resetArmed = false;         // first tap of RESET STATS; second tap confirms
     private boolean paused = false;             // in-round pause menu
     private boolean roundActive = false;        // a round is in progress and not yet recorded
@@ -238,6 +244,11 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private int roundStatBuys = 0;         // stat upgrades bought with Stat Codes this round
     private int roundCodeBitsEarned = 0;   // Code Bits earned from kills this round
     private int roundConsumablesPlaced = 0;
+    private double roundDamageDealt = 0;   // damage dealt to enemies this round (shots and consumables)
+    private double roundDamageTaken = 0;   // health lost this round (contact and poison, after shield)
+    private double roundBiggestHit = 0;    // largest single shot hit this round
+    private int roundCrits = 0;            // crit, super and hyper hits this round
+    private int roundDodges = 0;           // contact hits dodged this round
     private final int[] roundKillsByType = new int[ENEMY_TYPE_COUNT];
     private int mainBossSpawnCount = 0;    // main bosses spawned this round (boss number, sets its strength)
 
@@ -473,6 +484,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     // Paints
     private final Paint playerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint playerStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);    // the spiral shape is a thick line
+    private final Paint playerOutlinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);   // light edge so a black player shows on the dark background
+    private final Paint tileIconPaint = new Paint(Paint.ANTI_ALIAS_FLAG);        // shape and colour icons on the cosmetics screen
     private final Paint shieldPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint enemyPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint miniBossPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -648,6 +662,12 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         vibrationEnabled        = prefs.getBoolean("vibrationEnabled", true);
         multiplierUnlocked      = prefs.getBoolean("multiplierUnlocked", false);
         tutorialSeen            = prefs.getBoolean("tutorialSeen", false);
+        cosmeticsUnlocked       = prefs.getBoolean("cosmeticsUnlocked", false);
+        shapeOwned              = prefs.getInt("shapeOwned", 1 << PLAYER_SHAPE_CIRCLE);
+        colorOwned              = prefs.getInt("colorOwned", 1 << PLAYER_COLOR_BLUE);
+        shapeChoice             = Math.max(0, Math.min(PLAYER_SHAPE_COUNT - 1, prefs.getInt("shapeChoice", PLAYER_SHAPE_CIRCLE)));
+        colorChoice             = Math.max(0, Math.min(PLAYER_COLOR_COUNT - 1, prefs.getInt("colorChoice", PLAYER_COLOR_BLUE)));
+        applyPlayerColor();
 
         highscore               = prefs.getInt("highscore", 0);
         totalRoundTime          = prefs.getFloat("totalRoundTime", 0f);
@@ -707,6 +727,11 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 .putBoolean("cbWrapFixed", true)
                 .putLong("codeBitsL", codeBits)
                 .putLong("codeBitsSpentL", codeBitsSpent)
+                .putBoolean("cosmeticsUnlocked", cosmeticsUnlocked)
+                .putInt("shapeOwned", shapeOwned)
+                .putInt("colorOwned", colorOwned)
+                .putInt("shapeChoice", shapeChoice)
+                .putInt("colorChoice", colorChoice)
                 .putInt("statCodes", statCodes)
                 .putInt("fieldSlotLevel", fieldSlotLevel)
                 .putInt("dodgeLevel", dodgeLevel)
@@ -845,6 +870,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 handleStatsClick(x, y);
             } else if (showCharacter) {
                 handleCharacterClick(x, y);
+            } else if (showCosmetics) {
+                handleCosmeticsClick(x, y);
             } else {
                 handleMenuClick(x, y);
             }
@@ -934,6 +961,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private float[] settingsButtonRect()  { return menuButtonRect(getHeight() * 0.42f + 150f); }
     private float[] statsButtonRect()     { return menuButtonRect(getHeight() * 0.42f + 300f); }
     private float[] characterButtonRect() { return menuButtonRect(getHeight() * 0.42f + 450f); }
+    private float[] cosmeticsButtonRect() { return menuButtonRect(getHeight() * 0.42f + 600f); }
     // Settings screen
     // Settings buttons are spaced in pixels from one top point, so they fit portrait and landscape
     private float settingsTop() { return getHeight() * 0.34f; }
@@ -1041,6 +1069,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             showCharacter = true;
             resetArmed = false;
             listScroll = 0f;
+        } else if (inside(cosmeticsButtonRect(), x, y)) {
+            showCosmetics = true;
         }
     }
 
@@ -1143,6 +1173,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             showSettings = false;
             showStats = false;
             showCharacter = false;
+            showCosmetics = false;
             showMenu = true;
         }
     }
@@ -1160,8 +1191,12 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             if (showCharacter) {
                 return inside(characterBackRect(), x, y) || inside(characterResetRect(), x, y);
             }
+            if (showCosmetics) {
+                return inside(cosmeticsBackRect(), x, y) || (!cosmeticsUnlocked && inside(cosmeticsUnlockRect(), x, y));
+            }
             return inside(startButtonRect(), x, y) || inside(settingsButtonRect(), x, y)
-                    || inside(statsButtonRect(), x, y) || inside(characterButtonRect(), x, y);
+                    || inside(statsButtonRect(), x, y) || inside(characterButtonRect(), x, y)
+                    || inside(cosmeticsButtonRect(), x, y);
         }
         if (showUpgradeScreen) {
             return inside(shopFooterRect(), x, y);
@@ -1423,6 +1458,11 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         roundStatBuys = 0;
         roundCodeBitsEarned = 0;
         roundConsumablesPlaced = 0;
+        roundDamageDealt = 0;
+        roundDamageTaken = 0;
+        roundBiggestHit = 0;
+        roundCrits = 0;
+        roundDodges = 0;
         Arrays.fill(roundKillsByType, 0);
         mainBossSpawnCount = 0;
         damageMultiplier = 1f;
@@ -1479,20 +1519,25 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         deathStatRows.clear();
         int legendaries = 0;
         for (int v : legendaryStacks) legendaries += v;
+        float minutes = Math.max(1f / 60f, gameTime / 60f);
         deathStatRows.add(new String[]{"Time survived", formatDuration(gameTime)});
-        deathStatRows.add(new String[]{"Kills", String.valueOf(roundKills)});
+        deathStatRows.add(new String[]{"Kills", roundKills + "  (" + String.format(Locale.US, "%.1f", roundKills / minutes) + " / min)"});
         deathStatRows.add(new String[]{"Normal / Tank / Runner",
                 roundKillsByType[Enemy.TYPE_NORMAL] + " / " + roundKillsByType[Enemy.TYPE_TANK]
                         + " / " + roundKillsByType[Enemy.TYPE_RUNNER]});
-        deathStatRows.add(new String[]{"Mini-Boss kills", String.valueOf(roundKillsByType[Enemy.TYPE_MINI_BOSS])});
-        deathStatRows.add(new String[]{"Main Boss kills", String.valueOf(roundKillsByType[Enemy.TYPE_BOSS])});
-        deathStatRows.add(new String[]{"Code Bits earned", String.valueOf(roundCodeBitsEarned)});
-        deathStatRows.add(new String[]{"Stat upgrades bought", String.valueOf(roundStatBuys)});
-        deathStatRows.add(new String[]{"Legendaries", String.valueOf(legendaries)});
+        deathStatRows.add(new String[]{"Exploders killed", String.valueOf(roundKillsByType[Enemy.TYPE_EXPLODER])});
+        deathStatRows.add(new String[]{"Mini-Boss / Main Boss kills",
+                roundKillsByType[Enemy.TYPE_MINI_BOSS] + " / " + roundKillsByType[Enemy.TYPE_BOSS]});
+        deathStatRows.add(new String[]{"Damage dealt", formatNumber(roundDamageDealt)});
+        deathStatRows.add(new String[]{"Biggest hit", formatNumber(roundBiggestHit)});
+        deathStatRows.add(new String[]{"Damage taken", formatNumber(roundDamageTaken)});
+        deathStatRows.add(new String[]{"Crit hits", String.valueOf(roundCrits)});
+        deathStatRows.add(new String[]{"Dodges", String.valueOf(roundDodges)});
+        deathStatRows.add(new String[]{"Code Bits earned", formatNumber(roundCodeBitsEarned)});
+        deathStatRows.add(new String[]{"Stat upgrades / Legendaries", roundStatBuys + " / " + legendaries});
         deathStatRows.add(new String[]{"Consumables placed", String.valueOf(roundConsumablesPlaced)});
-        deathStatRows.add(new String[]{"Enemy speed", String.format("x%.3f", enemySpeedScale)});
-        deathStatRows.add(new String[]{"Enemy flat bonus", "+" + Math.round(enemyFlatBonus)});
-        deathStatRows.add(new String[]{"Arena zoom", Math.round(worldZoom * 100f) + "%"});
+        deathStatRows.add(new String[]{"Enemy speed / Arena zoom",
+                String.format(Locale.US, "x%.3f", enemySpeedScale) + " / " + Math.round(worldZoom * 100f) + "%"});
     }
 
     // Main target: the enemy with the highest threat score
@@ -1573,7 +1618,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
         // Difficulty scaling for normal enemies
         float spawnRate = 1.2f + gameTime * 0.08f;
-        float enemySpeed = 50f + gameTime * 6f;
+        float enemySpeed = ENEMY_BASE_SPEED + gameTime * ENEMY_SPEED_PER_SEC;
         float enemyHealth = 20f + gameTime * 3.5f;
 
         if (random.nextFloat() < spawnRate * deltaTime) {
@@ -1637,6 +1682,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             poisonLeft -= tick;
             // Poison goes straight to health (it ignores the shield) and counts as a hit for regen
             currentHealth -= poisonDps * tick;
+            roundDamageTaken += poisonDps * tick;
             lastDamageGameTime = gameTime;
             damageMultiplier = 1f;
             if (currentHealth <= 0f) {
@@ -1664,6 +1710,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                         && random.nextFloat() < dodgeChance();
                 if (dodged) {
                     currentStamina -= dodgeCost();
+                    roundDodges++;
                     dodgeShakeTimer = DODGE_SHAKE_TIME;
                     dodgeTextTimer = DODGE_TEXT_TIME;
                 }
@@ -1689,6 +1736,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 // Only actual health damage resets the multiplier
                 if (damage > 0f) {
                     currentHealth -= damage;
+                    roundDamageTaken += damage;
                     damageMultiplier = 1f;
                 }
 
@@ -1814,6 +1862,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                     hitDamage -= absorbed;
                 }
                 hit.health -= hitDamage;
+                roundDamageDealt += hitDamage;
+                roundBiggestHit = Math.max(roundBiggestHit, hitDamage);
+                if (critTier > 0) roundCrits++;
                 p.struck.add(hit);
                 // Pierce: the shot keeps flying until its pierce stacks are used up
                 if (p.piercesLeft > 0) {
@@ -1920,6 +1971,11 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             o.put("roundStatBuys", roundStatBuys);
             o.put("roundCodeBitsEarned", roundCodeBitsEarned);
             o.put("roundConsumablesPlaced", roundConsumablesPlaced);
+            o.put("roundDamageDealt", roundDamageDealt);
+            o.put("roundDamageTaken", roundDamageTaken);
+            o.put("roundBiggestHit", roundBiggestHit);
+            o.put("roundCrits", roundCrits);
+            o.put("roundDodges", roundDodges);
             JSONArray rkt = new JSONArray();
             for (int v : roundKillsByType) rkt.put(v);
             o.put("roundKillsByType", rkt);
@@ -2023,6 +2079,11 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             roundStatBuys = o.optInt("roundStatBuys", 0);
             roundCodeBitsEarned = o.optInt("roundCodeBitsEarned", 0);
             roundConsumablesPlaced = o.optInt("roundConsumablesPlaced", 0);
+            roundDamageDealt = o.optDouble("roundDamageDealt", 0);
+            roundDamageTaken = o.optDouble("roundDamageTaken", 0);
+            roundBiggestHit = o.optDouble("roundBiggestHit", 0);
+            roundCrits = o.optInt("roundCrits", 0);
+            roundDodges = o.optInt("roundDodges", 0);
             Arrays.fill(roundKillsByType, 0);
             JSONArray rkt = o.optJSONArray("roundKillsByType");
             if (rkt != null) {
@@ -2319,7 +2380,20 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final float WALL_THICKNESS = 14f;
     private static final int WALL_KILLS = 2;
     private static final int WALL_KILLS_PER_LEVEL = 2;    // each Spiked Wall power level adds this many kills
-    private static final float BOUNCE_JITTER = 0.15f;     // radians (about 9 degrees) either way, on each bounce
+    private static final float BOUNCE_JITTER = 0.35f;     // radians (about 20 degrees) either way, on each bounce
+    // Enemy movement: base speed, plus this much more per second of the round
+    private static final float ENEMY_BASE_SPEED = 58f;
+    private static final float ENEMY_SPEED_PER_SEC = 7f;
+    // Cosmetics: the shop costs 10 billion to unlock, each shape and colour 1 billion
+    private static final long COSMETICS_UNLOCK_COST = 10_000_000_000L;
+    private static final long COSMETIC_COST = 1_000_000_000L;
+    private static final int PLAYER_SHAPE_CIRCLE = 0, PLAYER_SHAPE_STAR = 1, PLAYER_SHAPE_SQUARE = 2,
+            PLAYER_SHAPE_CRESCENT = 3, PLAYER_SHAPE_SPIRAL = 4, PLAYER_SHAPE_COUNT = 5;
+    private static final String[] PLAYER_SHAPE_NAMES = {"CIRCLE", "STAR", "SQUARE", "CRESCENT", "SPIRAL"};
+    private static final int PLAYER_COLOR_BLACK = 0, PLAYER_COLOR_WHITE = 1, PLAYER_COLOR_BLUE = 2,
+            PLAYER_COLOR_GREEN = 3, PLAYER_COLOR_PINK = 4, PLAYER_COLOR_COUNT = 5;
+    private static final String[] PLAYER_COLOR_NAMES = {"BLACK", "WHITE", "BLUE", "GREEN", "PINK"};
+    private static final String[] PLAYER_COLOR_HEX = {"#111111", "#FFFFFF", "#4FC3F7", "#66BB6A", "#F06292"};
     private static final float BARRAGE_SPREAD = 0.2f;     // radians the Barrage copy turns away from the original
     private static final float HUD_BOTTOM = 140f;         // drops above this line land in the HUD, so they cancel
 
@@ -2373,6 +2447,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     // Shield first (Colossus), then health
     private void hitEnemyWithItem(Enemy e, float dmg) {
+        roundDamageDealt += dmg;
         if (e.shield > 0f) {
             float absorbed = Math.min(e.shield, dmg);
             e.shield -= absorbed;
@@ -3011,9 +3086,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     // Shows the run drops under the HUD, plus a short banner when something new drops
     private void drawRunDrops(Canvas canvas) {
         // Buff line: sits in the inventory's spot when closed, and moves above the panel when it is open
-        // Closed: about 1 cm lower than before. 1 inch is 160 dp, so 1 cm is about 63 dp, converted to pixels here.
-        float cmInPx = 63f * getResources().getDisplayMetrics().density;
-        float target = inventoryOpen ? inventoryPanelRect()[1] - 36f : inventoryPanelRect()[1] + 14f + cmInPx;
+        // Closed: sits just above the bottom buttons (their top is at height - 150; the synergy line is 28 below)
+        float target = inventoryOpen ? inventoryPanelRect()[1] - 36f : getHeight() - 200f;
         if (!buffLineReady) {
             buffLineY = target;
             buffLineReady = true;
@@ -3125,7 +3199,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     // Every 3 minutes: enemy movement speed is halved, and the speed cut is added flat to every
     // enemy's health, contact damage and reward. Enemies already on the field are changed too.
     private void applyEnemyScalingStep() {
-        float normalSpeedNow = (50f + gameTime * 6f) * enemyMultiplier() * enemySpeedScale;
+        float normalSpeedNow = (ENEMY_BASE_SPEED + gameTime * ENEMY_SPEED_PER_SEC) * enemyMultiplier() * enemySpeedScale;
         float cut = normalSpeedNow * 0.5f;
         enemySpeedScale *= 0.5f;
         enemyFlatBonus += cut;
@@ -3447,6 +3521,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 drawStats(canvas);
             } else if (showCharacter) {
                 drawCharacter(canvas);
+            } else if (showCosmetics) {
+                drawCosmetics(canvas);
             } else {
                 drawMenu(canvas);
             }
@@ -3474,7 +3550,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         }
         float drawX = playerX + shakeX;
         float drawY = playerY + shakeY;
-        canvas.drawCircle(drawX, drawY, playerRadius, playerPaint);
+        drawPlayerBody(canvas, drawX, drawY, playerRadius);
         if (currentShield > 0) {
             canvas.drawCircle(drawX, drawY, playerRadius + 12f, shieldPaint);
         }
@@ -3685,6 +3761,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         drawButton(canvas, settingsButtonRect(), "SETTINGS");
         drawButton(canvas, statsButtonRect(), "STATS");
         drawButton(canvas, characterButtonRect(), "CHARACTER");
+        drawButton(canvas, cosmeticsButtonRect(), "COSMETICS");
     }
 
     // True while a finger is on this rectangle and it isn't dragging a list (used for press feedback)
@@ -3725,6 +3802,240 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         float textX = (r[0] + r[2] - text.measureText(label)) / 2f;
         canvas.drawText(label, textX, textY, text);
         text.setTextSize(42f);
+    }
+
+    // ===== Cosmetics: the player's shape and colour. The shop is bought once, then each shape and colour. =====
+
+    private static String formatNumber(double value) {
+        return String.format(Locale.US, "%,d", Math.round(value));
+    }
+
+    // Paints the player (and the cosmetic icons) in the chosen colour
+    private void applyPlayerColor() {
+        int color = Color.parseColor(PLAYER_COLOR_HEX[colorChoice]);
+        playerPaint.setColor(color);
+        playerStrokePaint.setColor(color);
+    }
+
+    // The outline of a shape, centred on (x, y) with radius r. The spiral is drawn as a line instead.
+    private Path shapePath(int shape, float x, float y, float r) {
+        Path path = new Path();
+        switch (shape) {
+            case PLAYER_SHAPE_STAR: {
+                for (int i = 0; i < 10; i++) {
+                    float rad = (i % 2 == 0) ? r : r * 0.45f;
+                    double a = -Math.PI / 2 + i * Math.PI / 5;
+                    float px = x + (float) Math.cos(a) * rad;
+                    float py = y + (float) Math.sin(a) * rad;
+                    if (i == 0) path.moveTo(px, py); else path.lineTo(px, py);
+                }
+                path.close();
+                return path;
+            }
+            case PLAYER_SHAPE_SQUARE: {
+                float s = r * 0.85f;
+                path.addRect(x - s, y - s, x + s, y + s, Path.Direction.CW);
+                return path;
+            }
+            case PLAYER_SHAPE_CRESCENT: {
+                Path outer = new Path();
+                outer.addCircle(x, y, r, Path.Direction.CW);
+                Path inner = new Path();
+                inner.addCircle(x + r * 0.45f, y - r * 0.1f, r * 0.85f, Path.Direction.CW);
+                outer.op(inner, Path.Op.DIFFERENCE);
+                return outer;
+            }
+            case PLAYER_SHAPE_SPIRAL: {
+                // Archimedean spiral, three turns from the centre out to 0.9 r
+                int steps = 90;
+                for (int i = 0; i <= steps; i++) {
+                    float t = i / (float) steps;
+                    double a = t * 3.0 * 2.0 * Math.PI;
+                    float rad = r * 0.9f * t;
+                    float px = x + (float) Math.cos(a) * rad;
+                    float py = y + (float) Math.sin(a) * rad;
+                    if (i == 0) path.moveTo(px, py); else path.lineTo(px, py);
+                }
+                return path;
+            }
+            default:
+                path.addCircle(x, y, r, Path.Direction.CW);
+                return path;
+        }
+    }
+
+    // The player's body in the chosen shape and colour
+    private void drawPlayerBody(Canvas canvas, float x, float y, float r) {
+        if (shapeChoice == PLAYER_SHAPE_SPIRAL) {
+            playerStrokePaint.setStyle(Paint.Style.STROKE);
+            playerStrokePaint.setStrokeWidth(r * 0.3f);
+            playerStrokePaint.setStrokeCap(Paint.Cap.ROUND);
+            canvas.drawPath(shapePath(shapeChoice, x, y, r), playerStrokePaint);
+            return;
+        }
+        Path body = shapePath(shapeChoice, x, y, r);
+        canvas.drawPath(body, playerPaint);
+        if (colorChoice == PLAYER_COLOR_BLACK) {
+            playerOutlinePaint.setStyle(Paint.Style.STROKE);
+            playerOutlinePaint.setStrokeWidth(4f);
+            playerOutlinePaint.setColor(Color.parseColor("#B0BEC5"));
+            canvas.drawPath(body, playerOutlinePaint);
+        }
+    }
+
+    // A shape icon in the given colour. Unowned items are drawn faded.
+    private void drawShapeIcon(Canvas canvas, int shape, float x, float y, float r, int colorIndex, boolean owned) {
+        int color = Color.parseColor(PLAYER_COLOR_HEX[colorIndex]);
+        int alpha = owned ? 255 : 90;
+        if (shape == PLAYER_SHAPE_SPIRAL) {
+            tileIconPaint.setStyle(Paint.Style.STROKE);
+            tileIconPaint.setStrokeWidth(r * 0.3f);
+            tileIconPaint.setStrokeCap(Paint.Cap.ROUND);
+        } else {
+            tileIconPaint.setStyle(Paint.Style.FILL);
+        }
+        tileIconPaint.setColor(color);
+        tileIconPaint.setAlpha(alpha);
+        Path body = shapePath(shape, x, y, r);
+        canvas.drawPath(body, tileIconPaint);
+        if (colorIndex == PLAYER_COLOR_BLACK && shape != PLAYER_SHAPE_SPIRAL) {
+            playerOutlinePaint.setStyle(Paint.Style.STROKE);
+            playerOutlinePaint.setStrokeWidth(4f);
+            playerOutlinePaint.setColor(Color.parseColor("#B0BEC5"));
+            playerOutlinePaint.setAlpha(alpha);
+            canvas.drawPath(body, playerOutlinePaint);
+        }
+    }
+
+    private boolean shapeOwnedAt(int i) { return (shapeOwned & (1 << i)) != 0; }
+    private boolean colorOwnedAt(int i) { return (colorOwned & (1 << i)) != 0; }
+
+    // Tapping an owned shape or colour equips it. Tapping an unowned one buys it, if the shop is unlocked and
+    // the balance covers it. Buying does not equip, so each purchase is a separate tap.
+    private void tapCosmetic(boolean isShape, int index) {
+        boolean owned = isShape ? shapeOwnedAt(index) : colorOwnedAt(index);
+        String name = isShape ? PLAYER_SHAPE_NAMES[index] : PLAYER_COLOR_NAMES[index];
+        if (owned) {
+            if (isShape) shapeChoice = index; else colorChoice = index;
+            applyPlayerColor();
+            buttonClickVibe();
+            showBanner(name + " equipped");
+        } else if (!cosmeticsUnlocked) {
+            showBanner("Unlock the cosmetics shop first");
+            return;
+        } else if (codeBits < COSMETIC_COST) {
+            showBanner("Need " + formatNumber(COSMETIC_COST) + " Code Bits");
+            return;
+        } else {
+            codeBits -= COSMETIC_COST;
+            if (isShape) shapeOwned |= 1 << index; else colorOwned |= 1 << index;
+            buttonClickVibe();
+            showBanner(name + " bought. Tap it to equip");
+        }
+        saveUpgrades();
+    }
+
+    private void tapCosmeticsUnlock() {
+        if (cosmeticsUnlocked) return;
+        if (codeBits < COSMETICS_UNLOCK_COST) {
+            showBanner("Need " + formatNumber(COSMETICS_UNLOCK_COST) + " Code Bits");
+            return;
+        }
+        codeBits -= COSMETICS_UNLOCK_COST;
+        cosmeticsUnlocked = true;
+        buttonClickVibe();
+        showBanner("Cosmetics shop unlocked");
+        saveUpgrades();
+    }
+
+    private float[] cosmeticsUnlockRect() {
+        float[] p = shopPanelRect();
+        return new float[]{p[0] + 30f, p[1] + 200f, p[2] - 30f, p[1] + 320f};
+    }
+
+    // Shape tiles sit in one row, colour tiles in a second row
+    private float[] cosmeticTileRect(boolean shapeRow, int i) {
+        float[] p = shopPanelRect();
+        float gap = 12f;
+        float w = (p[2] - p[0] - 60f - 4f * gap) / 5f;
+        float left = p[0] + 30f + i * (w + gap);
+        float top = shapeRow ? p[1] + 230f : p[1] + 460f;
+        return new float[]{left, top, left + w, top + 170f};
+    }
+
+    private float[] cosmeticsBackRect() { return characterBackRect(); }
+
+    private void handleCosmeticsClick(float x, float y) {
+        if (inside(cosmeticsBackRect(), x, y)) {
+            showCosmetics = false;
+            return;
+        }
+        if (!cosmeticsUnlocked) {
+            if (inside(cosmeticsUnlockRect(), x, y)) tapCosmeticsUnlock();
+            return;
+        }
+        for (int i = 0; i < PLAYER_SHAPE_COUNT; i++) {
+            if (inside(cosmeticTileRect(true, i), x, y)) {
+                tapCosmetic(true, i);
+                return;
+            }
+        }
+        for (int i = 0; i < PLAYER_COLOR_COUNT; i++) {
+            if (inside(cosmeticTileRect(false, i), x, y)) {
+                tapCosmetic(false, i);
+                return;
+            }
+        }
+    }
+
+    private void drawCosmetics(Canvas canvas) {
+        drawShopBorder(canvas);
+        float top = shopPanelRect()[1];
+        drawCenteredText(canvas, "COSMETICS", top + 70f, titlePaint(72f));
+        textPaint.setTextSize(34f);
+        drawCenteredText(canvas, "Code Bits: " + codeBits, top + 115f, textPaint);
+        textPaint.setTextSize(42f);
+
+        if (!cosmeticsUnlocked) {
+            drawPrimaryButton(canvas, cosmeticsUnlockRect(), "UNLOCK " + formatNumber(COSMETICS_UNLOCK_COST));
+            smallText.setTextSize(28f);
+            drawCenteredText(canvas, "Unlocks the shop for shapes and colours", top + 360f, smallText);
+        } else {
+            smallText.setTextSize(30f);
+            drawCenteredText(canvas, "SHAPE", top + 215f, smallText);
+            drawCenteredText(canvas, "COLOR", top + 445f, smallText);
+            for (int i = 0; i < PLAYER_SHAPE_COUNT; i++) {
+                drawCosmeticTile(canvas, cosmeticTileRect(true, i), PLAYER_SHAPE_NAMES[i], i, true);
+            }
+            for (int i = 0; i < PLAYER_COLOR_COUNT; i++) {
+                drawCosmeticTile(canvas, cosmeticTileRect(false, i), PLAYER_COLOR_NAMES[i], i, false);
+            }
+            smallText.setTextSize(30f);
+        }
+        drawButton(canvas, cosmeticsBackRect(), "BACK");
+    }
+
+    // One tile: an icon, its name, and its status (EQUIPPED, OWNED or the price)
+    private void drawCosmeticTile(Canvas canvas, float[] r, String name, int index, boolean shapeRow) {
+        boolean owned = shapeRow ? shapeOwnedAt(index) : colorOwnedAt(index);
+        boolean equipped = shapeRow ? index == shapeChoice : index == colorChoice;
+        canvas.drawRoundRect(r[0], r[1], r[2], r[3], 22f, 22f, equipped ? accentPaint : buttonPaint);
+
+        float cx = (r[0] + r[2]) / 2f;
+        if (shapeRow) {
+            drawShapeIcon(canvas, index, cx, r[1] + 60f, 34f, colorChoice, owned);
+        } else {
+            drawShapeIcon(canvas, PLAYER_SHAPE_CIRCLE, cx, r[1] + 60f, 34f, index, owned);
+        }
+
+        Paint label = equipped ? darkTextPaint : textPaint;
+        float oldSize = label.getTextSize();
+        label.setTextSize(24f);
+        canvas.drawText(name, cx - label.measureText(name) / 2f, r[1] + 120f, label);
+        String status = equipped ? "EQUIPPED" : owned ? "OWNED" : formatNumber(COSMETIC_COST);
+        label.setTextSize(20f);
+        canvas.drawText(status, cx - label.measureText(status) / 2f, r[1] + 152f, label);
+        label.setTextSize(oldSize);
     }
 
     // ===== Tutorial =====
@@ -3782,7 +4093,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     // ===== Update prompt: shown on the main menu when GitHub has a newer release =====
     private boolean updatePromptVisible() {
         return updateAvailableTag != null && !updatePromptDismissed
-                && showMenu && !showSettings && !showStats && !showCharacter;
+                && showMenu && !showSettings && !showStats && !showCharacter && !showCosmetics;
     }
 
     private float[] updatePanelRect() {
