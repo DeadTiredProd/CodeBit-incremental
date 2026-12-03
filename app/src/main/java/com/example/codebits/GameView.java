@@ -80,11 +80,15 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final int RUN_STAT_REGEN_DELAY = 9;
     private static final int RUN_STAT_HEALTH_REGEN = 10;
     private static final int RUN_STAT_GREED = 11;
-    // Every character stat except Dmg multiplier can be bought with Stat Codes
-    private static final int RUN_STAT_COUNT = 12;
+    private static final int RUN_STAT_DMG_MULT = 12;
+    // The first 12 stats are offered normally. Dmg multiplier is a rare offer instead.
+    private static final int RUN_STAT_COUNT = 13;
+    private static final int RUN_STAT_COMMON_COUNT = 12;
     private static final String[] RUN_STAT_NAMES = {"Attack", "Attack Speed", "Projectile Speed", "Max Health",
             "Max Shield", "Turn Speed", "Crit Chance", "Crit Damage", "Shield Regen", "Regen Delay",
-            "Health Regen", "Greed"};
+            "Health Regen", "Greed", "Dmg Multiplier"};
+    private static final float RUN_DMG_MULT_BONUS = 1.0f;       // +1.0 damage multiplier per Dmg Multiplier stack
+    private static final float RARE_DMG_OFFER_CHANCE = 0.05f;   // chance each offer slot shows Dmg Multiplier
     private static final int LEG_BOUNCE = 0;
     private static final int LEG_PIERCE = 1;
     private static final int LEG_SPLITTER = 2;
@@ -219,7 +223,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             "Hold FIRE to shoot and let go to stop. Hold, then swipe up to lock AUTO. Tap FIRE to unlock. Try it below:",
             "Enemies drop Code Bits. Spend them in the upgrade shop after each death. Hold an upgrade to keep buying it. RESET in CHARACTER refunds everything.",
             "Mini-Bosses come every 30 seconds. Kill one to unlock the next Boss, which comes every 60 seconds. Bosses are Toxic (poison), Healer (heals nearby enemies) or Colossus (shielded, faster as it loses health).",
-            "Each Mini-Boss you kill with your shots drops 1 Stat Code. Tap STAT during a run to spend one: pick 1 of 3 random character stats (all except Dmg multiplier). Each stack adds +25%. Stat Codes and these stat boosts are lost when you die.",
+            "Each Mini-Boss you kill with your shots drops 1 Stat Code. Tap STAT during a run to spend one: pick 1 of 3 random character stats. Dmg Multiplier (+1.0) is a rare offer. Each stack adds +25%. Stat Codes and these stat boosts are lost when you die.",
             "Each Boss kill gives a random Legendary for the run. Bounce: shots bounce off the edges. Pierce: shots pass through enemies. Splitter: extra streams fire around you. Pairs unlock synergies.",
             "Kills and crits build the Dmg multiplier once it is unlocked in the shop. Taking damage resets it. Crit Chance and Crit Damage are upgrades in the shop too.",
             "Tap MENU at the bottom left to pause. Leaving to the menu saves your run, and CONTINUE RUN picks it up. Only a death ends a run. Replay this tutorial from SETTINGS."
@@ -251,7 +255,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final float TOXIC_DURATION = 4f;       // seconds the poison lasts
     private static final float TOXIC_BASE_DPS = 6f;       // poison damage per second at boss level 1
     private static final float TOXIC_RADIUS = 120f;
-    private static final float HEALER_RADIUS = 260f;             // size of the healing aura (was 170)
+    private static final float HEALER_BASE_AURA = 340f;          // healing aura radius for the first healer (was 260)
+    private static final float HEALER_AURA_GROWTH = 0.15f;       // +15% aura radius per boss number after the first
     private static final float TOXIC_ORBIT_RADIUS = 240f;        // Toxic circles the player at this distance
     private static final float TOXIC_ORBIT_SPEED_MULT = 3f;      // orbit turns faster than its walking speed
     private static final float ENEMY_SHOT_RADIUS = 12f;
@@ -299,6 +304,20 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     // Stat menu: spends Stat Codes on one of 3 random run stats. Open only during a round.
     private boolean statMenuOpen = false;
     private final int[] statOffers = new int[STAT_OFFER_COUNT];   // stat indices shown in the menu
+
+    // Every 3 minutes enemies lose half their movement speed. The speed lost is added as a flat
+    // amount to every enemy's health, contact damage and reward (not speed or size).
+    private static final float ENEMY_SCALE_INTERVAL = 180f;
+    private float nextEnemyScaleTime = ENEMY_SCALE_INTERVAL;
+    private float enemySpeedScale = 1f;       // 0.5 per 3-minute step
+    private float enemyFlatBonus = 0f;        // flat amount added to new and existing enemy stats
+
+    // Every 4 minutes the world zooms out a little: everything looks smaller, and the play area grows
+    private static final float ZOOM_INTERVAL = 240f;
+    private static final float ZOOM_STEP = 0.95f;
+    private static final float ZOOM_MIN = 0.5f;
+    private float nextZoomTime = ZOOM_INTERVAL;
+    private float worldZoom = 1f;
 
     private final List<Projectile> projectiles = new ArrayList<>();
     private final List<EnemyShot> enemyShots = new ArrayList<>();   // Toxic poison orbs in flight
@@ -668,6 +687,13 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     private float homeX() { return getWidth() / 2f; }
     private float homeY() { return getHeight() / 2f; }
+
+    // The visible play area in world units. The world zooms out around the player every 4 minutes
+    // (worldZoom < 1), so the area shown grows while everything in it looks smaller.
+    private float worldLeft()   { return homeX() - getWidth() / 2f / worldZoom; }
+    private float worldRight()  { return homeX() + getWidth() / 2f / worldZoom; }
+    private float worldTop()    { return homeY() - getHeight() / 2f / worldZoom; }
+    private float worldBottom() { return homeY() + getHeight() / 2f / worldZoom; }
 
     private float[] menuButtonRect(float top) {
         float w = getWidth() * 0.6f;
@@ -1100,6 +1126,11 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         clearRunDrops();
         statMenuOpen = false;
         rollStatOffers();
+        nextEnemyScaleTime = ENEMY_SCALE_INTERVAL;
+        enemySpeedScale = 1f;
+        enemyFlatBonus = 0f;
+        nextZoomTime = ZOOM_INTERVAL;
+        worldZoom = 1f;
 
         // Reset boss timers
         nextMiniBossTime = 30f;
@@ -1186,6 +1217,17 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         playerX = homeX();
         playerY = homeY();
 
+        // ===== Timed scaling: enemy speed/stats every 3 minutes, arena zoom every 4 minutes =====
+        if (gameTime >= nextEnemyScaleTime) {
+            applyEnemyScalingStep();
+            nextEnemyScaleTime += ENEMY_SCALE_INTERVAL;
+        }
+        if (gameTime >= nextZoomTime) {
+            worldZoom = Math.max(ZOOM_MIN, worldZoom * ZOOM_STEP);
+            nextZoomTime += ZOOM_INTERVAL;
+            showBanner("The arena grows");
+        }
+
         // ===== Boss / Mini-Boss spawning =====
         handleBossSpawns();
 
@@ -1222,7 +1264,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 poisonLeft = TOXIC_DURATION;
                 poisonDps = s.dps;
                 shotIt.remove();
-            } else if (s.x < -50 || s.x > getWidth() + 50 || s.y < -50 || s.y > getHeight() + 50) {
+            } else if (s.x < worldLeft() - 50 || s.x > worldRight() + 50 || s.y < worldTop() - 50 || s.y > worldBottom() + 50) {
                 shotIt.remove();
             }
         }
@@ -1368,7 +1410,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
             if (hit != null) {
                 // A shield pool (Colossus) takes the hit before health does
-                float hitDamage = attackDamage * damageMultiplier;
+                // Run Dmg Multiplier stacks add to the combo multiplier and are not reset by taking damage
+                float hitDamage = attackDamage * (damageMultiplier + runStatStacks[RUN_STAT_DMG_MULT] * RUN_DMG_MULT_BONUS);
                 if (random.nextFloat() < critRate()) {
                     hitDamage *= critDamage;
                     // Crits feed the combo, like kills do (only once the multiplier is unlocked)
@@ -1427,7 +1470,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 p.bouncesLeft--;
                 // Ricochet (Bounce + Pierce): a bounce clears the shot's memory, so it can hit enemies again
                 if (legendaryStacks[LEG_BOUNCE] > 0 && legendaryStacks[LEG_PIERCE] > 0) p.struck.clear();
-            } else if (p.x < -50 || p.x > getWidth() + 50 || p.y < -50 || p.y > getHeight() + 50) {
+            } else if (p.x < worldLeft() - 50 || p.x > worldRight() + 50 || p.y < worldTop() - 50 || p.y > worldBottom() + 50) {
                 projIt.remove();
             }
         }
@@ -1465,6 +1508,11 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             o.put("poisonLeft", poisonLeft);
             o.put("poisonDps", poisonDps);
             o.put("aimAngle", aimAngle);
+            o.put("nextEnemyScaleTime", nextEnemyScaleTime);
+            o.put("enemySpeedScale", enemySpeedScale);
+            o.put("enemyFlatBonus", enemyFlatBonus);
+            o.put("nextZoomTime", nextZoomTime);
+            o.put("worldZoom", worldZoom);
 
             JSONArray stats = new JSONArray();
             for (int v : runStatStacks) stats.put(v);
@@ -1529,6 +1577,15 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             aimAngle = (float) o.getDouble("aimAngle");
             aimDirX = (float) Math.cos(aimAngle);
             aimDirY = (float) Math.sin(aimAngle);
+
+            // Timed scaling. Saves from before it existed get the state their elapsed time implies.
+            int scaleSteps = (int) (gameTime / ENEMY_SCALE_INTERVAL);
+            int zoomSteps = (int) (gameTime / ZOOM_INTERVAL);
+            nextEnemyScaleTime = (float) o.optDouble("nextEnemyScaleTime", (scaleSteps + 1) * ENEMY_SCALE_INTERVAL);
+            enemySpeedScale = (float) o.optDouble("enemySpeedScale", Math.pow(0.5, scaleSteps));
+            enemyFlatBonus = (float) o.optDouble("enemyFlatBonus", 0.0);
+            nextZoomTime = (float) o.optDouble("nextZoomTime", (zoomSteps + 1) * ZOOM_INTERVAL);
+            worldZoom = (float) o.optDouble("worldZoom", Math.max(ZOOM_MIN, Math.pow(ZOOM_STEP, zoomSteps)));
 
             JSONArray stats = o.getJSONArray("runStats");
             // Saves from before the stat pool grew hold only the first 5 stats; the rest stay at 0
@@ -1609,6 +1666,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 return "-" + Math.round((1f - 1f / (1f + RUN_STAT_BONUS * stacks)) * 100f) + "%";
             case RUN_STAT_HEALTH_REGEN:
                 return "+" + stacks + " HP/min";
+            case RUN_STAT_DMG_MULT:
+                return "+" + (stacks * RUN_DMG_MULT_BONUS) + "";
             default:
                 return "+" + Math.round(RUN_STAT_BONUS * stacks * 100f) + "%";
         }
@@ -1624,9 +1683,18 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     // Picks 3 different random stats for the stat menu. Rolled at run start, after a purchase and on load.
     private void rollStatOffers() {
         List<Integer> pool = new ArrayList<>();
-        for (int i = 0; i < RUN_STAT_COUNT; i++) pool.add(i);
+        for (int i = 0; i < RUN_STAT_COMMON_COUNT; i++) pool.add(i);
         Collections.shuffle(pool, random);
-        for (int i = 0; i < STAT_OFFER_COUNT; i++) statOffers[i] = pool.get(i);
+        boolean dmgOffered = false;
+        for (int i = 0; i < STAT_OFFER_COUNT; i++) {
+            // Dmg Multiplier is rare: at most one per menu
+            if (!dmgOffered && random.nextFloat() < RARE_DMG_OFFER_CHANCE) {
+                statOffers[i] = RUN_STAT_DMG_MULT;
+                dmgOffered = true;
+            } else {
+                statOffers[i] = pool.remove(0);
+            }
+        }
     }
 
     private void openStatMenu() {
@@ -1687,23 +1755,25 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     // Reflects a shot that has crossed a screen edge back inside. Returns true if it bounced.
     private boolean bounceOffEdge(Projectile p) {
         boolean bounced = false;
-        float w = getWidth();
-        float h = getHeight();
-        if (p.x < 0f && p.vx < 0f) {
-            p.x = -p.x;
+        float left = worldLeft();
+        float right = worldRight();
+        float top = worldTop();
+        float bottom = worldBottom();
+        if (p.x < left && p.vx < 0f) {
+            p.x = 2f * left - p.x;
             p.vx = -p.vx;
             bounced = true;
-        } else if (p.x > w && p.vx > 0f) {
-            p.x = 2f * w - p.x;
+        } else if (p.x > right && p.vx > 0f) {
+            p.x = 2f * right - p.x;
             p.vx = -p.vx;
             bounced = true;
         }
-        if (p.y < 0f && p.vy < 0f) {
-            p.y = -p.y;
+        if (p.y < top && p.vy < 0f) {
+            p.y = 2f * top - p.y;
             p.vy = -p.vy;
             bounced = true;
-        } else if (p.y > h && p.vy > 0f) {
-            p.y = 2f * h - p.y;
+        } else if (p.y > bottom && p.vy > 0f) {
+            p.y = 2f * bottom - p.y;
             p.vy = -p.vy;
             bounced = true;
         }
@@ -1781,32 +1851,50 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         }
     }
 
+    // Every 3 minutes: enemy movement speed is halved, and the speed cut is added flat to every
+    // enemy's health, contact damage and reward. Enemies already on the field are changed too.
+    private void applyEnemyScalingStep() {
+        float normalSpeedNow = (50f + gameTime * 6f) * enemyMultiplier() * enemySpeedScale;
+        float cut = normalSpeedNow * 0.5f;
+        enemySpeedScale *= 0.5f;
+        enemyFlatBonus += cut;
+        for (Enemy e : enemies) {
+            e.speed *= 0.5f;
+            e.baseSpeed *= 0.5f;
+            e.health += cut;
+            e.maxHealth += cut;
+            e.damage += cut;
+            e.reward += Math.round(cut);
+        }
+    }
+
     private void spawnNormalEnemy(float speed, float health) {
         float m = enemyMultiplier();
         float[] pos = randomEdgePosition();
-        float damage = (8f + gameTime * 0.4f) * m;
-        int reward = Math.round((3 + (int) (gameTime / 15)) * m);
-        enemies.add(new Enemy(pos[0], pos[1], 28f, speed * m, health * m, health * m, damage, reward, Enemy.TYPE_NORMAL));
+        float damage = (8f + gameTime * 0.4f) * m + enemyFlatBonus;
+        int reward = Math.round((3 + (int) (gameTime / 15)) * m + enemyFlatBonus);
+        float hp = health * m + enemyFlatBonus;
+        enemies.add(new Enemy(pos[0], pos[1], 28f, speed * m * enemySpeedScale, hp, hp, damage, reward, Enemy.TYPE_NORMAL));
     }
 
     // Large and slow: 3x health, half speed, half contact damage, double reward
     private void spawnTankEnemy(float speed, float health) {
         float m = enemyMultiplier();
         float[] pos = randomEdgePosition();
-        float damage = (8f + gameTime * 0.4f) * 0.5f * m;
-        int reward = Math.round(2 * (3 + (int) (gameTime / 15)) * m);
-        float hp = health * 3f * m;
-        enemies.add(new Enemy(pos[0], pos[1], 44f, speed * 0.5f * m, hp, hp, damage, reward, Enemy.TYPE_TANK));
+        float damage = (8f + gameTime * 0.4f) * 0.5f * m + enemyFlatBonus;
+        int reward = Math.round(2 * (3 + (int) (gameTime / 15)) * m + enemyFlatBonus);
+        float hp = health * 3f * m + enemyFlatBonus;
+        enemies.add(new Enemy(pos[0], pos[1], 44f, speed * 0.5f * m * enemySpeedScale, hp, hp, damage, reward, Enemy.TYPE_TANK));
     }
 
     // Small and fast: half health, 1.9x speed, double contact damage
     private void spawnRunnerEnemy(float speed, float health) {
         float m = enemyMultiplier();
         float[] pos = randomEdgePosition();
-        float damage = (8f + gameTime * 0.4f) * 2f * m;
-        int reward = Math.round((3 + (int) (gameTime / 15)) * m);
-        float hp = health * 0.5f * m;
-        enemies.add(new Enemy(pos[0], pos[1], 18f, speed * 1.9f * m, hp, hp, damage, reward, Enemy.TYPE_RUNNER));
+        float damage = (8f + gameTime * 0.4f) * 2f * m + enemyFlatBonus;
+        int reward = Math.round((3 + (int) (gameTime / 15)) * m + enemyFlatBonus);
+        float hp = health * 0.5f * m + enemyFlatBonus;
+        enemies.add(new Enemy(pos[0], pos[1], 18f, speed * 1.9f * m * enemySpeedScale, hp, hp, damage, reward, Enemy.TYPE_RUNNER));
     }
 
     private void spawnMiniBoss() {
@@ -1814,10 +1902,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         float[] pos = randomEdgePosition();
 
         // Stronger than normal enemies
-        float health = (120f + gameTime * 8f) * m;
-        float speed = (70f + gameTime * 3f) * m;
-        float damage = (18f + gameTime * 0.7f) * m;
-        int reward = Math.round((25 + (int) (gameTime / 8)) * m);
+        float health = (120f + gameTime * 8f) * m + enemyFlatBonus;
+        float speed = (70f + gameTime * 3f) * m * enemySpeedScale;
+        float damage = (18f + gameTime * 0.7f) * m + enemyFlatBonus;
+        int reward = Math.round((25 + (int) (gameTime / 8)) * m + enemyFlatBonus);
 
         Enemy mini = new Enemy(pos[0], pos[1], 42f, speed, health, health, damage, reward, Enemy.TYPE_MINI_BOSS);
         mini.name = "Mini-Boss";
@@ -1867,7 +1955,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                     if (o == e || o.health >= o.maxHealth) continue;
                     float dx = o.x - e.x;
                     float dy = o.y - e.y;
-                    if (dx * dx + dy * dy <= HEALER_RADIUS * HEALER_RADIUS) {
+                    float radius = healerAuraRadius(e);
+                    if (dx * dx + dy * dy <= radius * radius) {
                         o.health = Math.min(o.maxHealth, o.health + o.maxHealth * HEALER_HEAL_PER_SEC * MAIN_BOSS_BUFF * dt);
                     }
                 }
@@ -1881,12 +1970,17 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         }
     }
 
+    // Healer aura: the base radius, scaled up with the boss number (its level)
+    private float healerAuraRadius(Enemy e) {
+        return HEALER_BASE_AURA * (1f + HEALER_AURA_GROWTH * (e.level - 1));
+    }
+
     // A random spot on the map, kept away from the player and the screen edges
     private float[] randomMapPosition() {
         float margin = 90f;
         for (int i = 0; i < 30; i++) {
-            float x = margin + random.nextFloat() * (getWidth() - 2 * margin);
-            float y = margin + random.nextFloat() * (getHeight() - 2 * margin);
+            float x = worldLeft() + margin + random.nextFloat() * (worldRight() - worldLeft() - 2 * margin);
+            float y = worldTop() + margin + random.nextFloat() * (worldBottom() - worldTop() - 2 * margin);
             float dx = x - homeX();
             float dy = y - homeY();
             if (dx * dx + dy * dy >= HEALER_SPAWN_CLEARANCE * HEALER_SPAWN_CLEARANCE) {
@@ -1904,9 +1998,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
         float levelScale = bossLevelScale(level);
         float health = (350f + gameTime * 15f) * m * MAIN_BOSS_BUFF * levelScale;
-        float speed = (55f + gameTime * 2.2f) * m;
-        float damage = (30f + gameTime * 1.1f) * m * MAIN_BOSS_BUFF * levelScale;
-        int reward = Math.round((80 + (int) (gameTime / 5)) * m);
+        float speed = (55f + gameTime * 2.2f) * m * enemySpeedScale;
+        float damage = (30f + gameTime * 1.1f) * m * MAIN_BOSS_BUFF * levelScale + enemyFlatBonus;
+        int reward = Math.round((80 + (int) (gameTime / 5)) * m + enemyFlatBonus);
         float radius = 58f;
         float[] pos = randomEdgePosition();
 
@@ -1914,10 +2008,12 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             // Giant with massive health. Its shield pool takes hits before its health does.
             radius = COLOSSUS_RADIUS;
             health *= COLOSSUS_HEALTH_MULT;
-        } else if (variant == VARIANT_HEALER) {
-            pos = randomMapPosition();      // healers are dropped somewhere on the map
+        } else {
+            // Toxic and Healer are dropped somewhere on the map, not at the edge
+            pos = randomMapPosition();
         }
 
+        health += enemyFlatBonus;           // flat, so it is added after the Colossus health multiplier
         Enemy boss = new Enemy(pos[0], pos[1], radius, speed, health, health, damage, reward, Enemy.TYPE_BOSS);
         boss.name = VARIANT_NAMES[variant] + " Boss";
         boss.level = level;
@@ -1966,18 +2062,19 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private float[] randomEdgePosition() {
         int side = random.nextInt(4);
         float x, y;
+        // Spawn just outside the visible area, so enemies never pop in on screen
         if (side == 0) {
-            x = random.nextFloat() * getWidth();
-            y = -50f;
+            x = worldLeft() + random.nextFloat() * (worldRight() - worldLeft());
+            y = worldTop() - 50f;
         } else if (side == 1) {
-            x = random.nextFloat() * getWidth();
-            y = getHeight() + 50f;
+            x = worldLeft() + random.nextFloat() * (worldRight() - worldLeft());
+            y = worldBottom() + 50f;
         } else if (side == 2) {
-            x = -50f;
-            y = random.nextFloat() * getHeight();
+            x = worldLeft() - 50f;
+            y = worldTop() + random.nextFloat() * (worldBottom() - worldTop());
         } else {
-            x = getWidth() + 50f;
-            y = random.nextFloat() * getHeight();
+            x = worldRight() + 50f;
+            y = worldTop() + random.nextFloat() * (worldBottom() - worldTop());
         }
         return new float[]{x, y};
     }
@@ -2009,6 +2106,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             return;
         }
 
+        // The world (player, enemies, shots) is zoomed around the player; the HUD below is not
+        canvas.save();
+        canvas.scale(worldZoom, worldZoom, homeX(), homeY());
+
         // Player
         canvas.drawCircle(playerX, playerY, playerRadius, playerPaint);
         if (currentShield > 0) {
@@ -2019,7 +2120,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         // Healer auras: drawn under the enemies so the enemies inside stay easy to see
         for (Enemy e : enemies) {
             if (e.type == Enemy.TYPE_BOSS && e.variant == VARIANT_HEALER) {
-                canvas.drawCircle(e.x, e.y, HEALER_RADIUS, healAuraPaint);
+                canvas.drawCircle(e.x, e.y, healerAuraRadius(e), healAuraPaint);
             }
         }
 
@@ -2070,6 +2171,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         for (EnemyShot s : enemyShots) {
             canvas.drawCircle(s.x, s.y, ENEMY_SHOT_RADIUS, toxicBossPaint);
         }
+
+        canvas.restore();
 
         // UI: one compact strip across the top, so the map underneath stays visible
         drawHud(canvas);
@@ -2766,16 +2869,16 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         public float x, y;
         public final float radius;
         public float speed;               // the Colossus changes this as its health drops; the Healer stays at 0
-        public final float baseSpeed;
+        public float baseSpeed;           // halved by each 3-minute enemy scaling step
         public int level = 0;             // main bosses: boss number this round (1, 2, ...), sets its strength
         public int variant = 0;           // main bosses: 0 = Toxic, 1 = Healer, 2 = Colossus
         public float abilityTimer = 0f;   // seconds until the next ability step
         public float shield = 0f;         // Colossus: absorbs hits before health
         public float maxShield = 0f;
         public float health;
-        public final float maxHealth;
-        public final float damage;
-        public final int reward;
+        public float maxHealth;           // raised by the 3-minute enemy scaling
+        public float damage;              // raised by the 3-minute enemy scaling
+        public int reward;                // raised by the 3-minute enemy scaling
         public final int type;
 
         public Enemy(float x, float y, float radius, float speed, float health, float maxHealth,
