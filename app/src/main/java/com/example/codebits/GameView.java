@@ -45,15 +45,50 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final float CRIT_MULTI_STEP = 0.0001f;    // combo gained per critical hit (once unlocked)
     private static final int MULTIPLIER_UNLOCK_COST = 1000000;
 
-    // Number of enemy types tracked in stats (Normal, Tank, Runner, Mini-Boss, Boss)
-    private static final int ENEMY_TYPE_COUNT = 5;
+    // Number of enemy types tracked in stats (Normal, Tank, Runner, Mini-Boss, Boss, Exploder)
+    private static final int ENEMY_TYPE_COUNT = 6;
+
+    // Dodge and stamina. Dodge chance per level, stamina pool per level, and the dodge cost reduction.
+    private static final float DODGE_PER_LEVEL = 0.05f;        // 0% at level 0, 50% at level 10
+    private static final float STAMINA_BASE = 100f;
+    private static final float STAMINA_PER_LEVEL = 1.5f;
+    private static final float STAMINA_REGEN = 20f;            // stamina per second
+    private static final float DODGE_BASE_COST = 100f;
+    private static final float DODGE_COST_STEP = 10f;           // each Dodge Cost upgrade takes this off
+    private static final float DODGE_MIN_COST = 1f;
+
+    // Toxic boss: invulnerable for this long after it spawns
+    private static final float TOXIC_INVULN_TIME = 3f;
+    // Healer boss base health is multiplied by this (+200%)
+    private static final float HEALER_HEALTH_MULT = 3f;
+    // Colossus shield regenerates this fraction of its max per second, until it reaches 0
+    private static final float COLOSSUS_SHIELD_REGEN = 0.04f;
+
+    // Exploder: a small regular enemy that bursts when killed. The burst leaves a zone for a short time.
+    private static final float EXPLODE_ZONE_RADIUS = 90f;
+    private static final float EXPLODE_ZONE_TIME = 2f;
+    private static final float EXPLODE_BUFF_TIME = 3f;          // enemies inside the zone are faster this long
+    private static final float EXPLODE_BUFF_SPEED = 1.6f;
+    private static final float EXPLODER_SPAWN_CHANCE = 0.15f;   // of spawns (checked after Tank and Runner)
+
+    // Enemy palette shift per 3-minute scaling step (degrees of hue). The shift eases in over time.
+    private static final float ENEMY_HUE_SHIFT_PER_STEP = 45f;
+    private static final float ENEMY_HUE_EASE = 0.5f;          // per second
+
+    // HUD size options: text (HUD readouts, bars, banner) and buttons, scaled separately
+    private static final String[] HUD_SIZE_NAMES = {"SMALL", "DEFAULT", "LARGE"};
+    private static final float[] HUD_TEXT_SCALES = {0.8f, 1f, 1.3f};
+    private static final float[] HUD_BUTTON_SCALES = {0.85f, 1f, 1.2f};
 
     // Enemies get stronger, faster and worth more for each boss killed this round
     private static final float ENEMY_MULT_PER_BOSS = 0.5f;
 
     // Upgrade shop rows
-    private static final int UPGRADE_ROWS = 20;
+    private static final int UPGRADE_ROWS = 23;
     private static final int MULTIPLIER_ROW = 12;
+    private static final int ROW_DODGE = 20;
+    private static final int ROW_STAMINA = 21;
+    private static final int ROW_DODGE_COST = 22;
     // Consumable upgrades (levels 0-10): power rows (aoe, damage, duration, chain), hold rows, field slots
     private static final int ROW_CONS_POWER = 13;       // 13, 14, 15: Lightning, Gas, Wall
     private static final int ROW_CONS_HOLD = 16;        // 16, 17, 18: inventory space for Lightning, Gas, Wall
@@ -162,7 +197,15 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     // Consumable upgrades, indexed by consumable (Lightning, Gas, Wall)
     public final int[] consumableLevel = new int[3];       // power: size, damage, duration, chain
     public final int[] consumableHoldLevel = new int[3];   // inventory space
-    public int fieldSlotLevel = 0;                          // consumables active on the field at once
+    public int fieldSlotLevel = 0;
+    public int dodgeLevel = 0;             // dodge chance: 5% per level
+    public int staminaLevel = 0;           // max stamina: +1.5 per level on 100
+    public int dodgeCostLevel = 0;         // dodge cost: -10 per level, minimum 1
+    public float currentStamina = 100f;    // spent on dodges, regenerates over time
+    public float maxStamina = 100f;
+    private int hudSizeIndex = 1;          // 0 small, 1 default, 2 large (SETTINGS > HUD SIZE)
+    private float enemyHueShift = 0f;      // current palette shift for regular enemies, eases toward the stage
+    private final List<float[]> explodeZones = new ArrayList<>();   // {x, y, timeLeft} from exploding enemies                          // consumables active on the field at once
     public int codeBits = 0;
     public int statCodes = 0;               // dropped by Mini-Bosses; spent on run stat upgrades, cleared on death
     private int codeBitsSpent = 0;          // lifetime spend on upgrades, refunded on reset
@@ -200,6 +243,11 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private float swipeDownX, swipeDownY;   // where the current touch went down
     private final List<String[]> deathStatRows = new ArrayList<>();   // {label, value}, captured when the round ends
     private final Paint pipPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint invulnPaint = new Paint(Paint.ANTI_ALIAS_FLAG);   // ring: invulnerable Toxic boss, exploder zone edge
+    private final Paint explodePaint = new Paint(Paint.ANTI_ALIAS_FLAG);  // exploder zone fill
+    private final Paint hudStaminaPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    // Base colour per enemy type (index = Enemy.TYPE_*), before the scaling palette shift. Index 2 (boss) is unused.
+    private static final int[] ENEMY_BASE_COLORS = {0xFFEF5350, 0xFFAB47BC, 0xFF000000, 0xFF4DB6AC, 0xFFFF4081, 0xFFC6FF00};
     private float damageMultiplier = 1f;
     private float lastDamageGameTime = 0f; // game time of last hit of any kind (shield regen delay)
     private float lastAttackGameTime = 0f;
@@ -397,6 +445,12 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         projectilePaint.setColor(Color.parseColor("#FFEE58"));
         tankPaint.setColor(Color.parseColor("#4DB6AC"));        // teal - big and slow
         runnerPaint.setColor(Color.parseColor("#FF4081"));      // pink - small and fast
+        invulnPaint.setStyle(Paint.Style.STROKE);
+        invulnPaint.setStrokeWidth(6f);
+        invulnPaint.setColor(Color.WHITE);
+        invulnPaint.setAlpha(160);
+        explodePaint.setColor(0xFFFFAB40);                       // amber - exploder zone
+        hudStaminaPaint.setColor(0xFFFFD54F);
 
         textPaint.setColor(Color.WHITE);
         textPaint.setTextSize(42f);
@@ -480,10 +534,25 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         healthRegen         = healthRegenLevel == 0 ? 0f : (float) (Math.pow(1.5, healthRegenLevel - 1) / 60.0);
         // Run stat: each stack adds 1 HP/min (flat, since the base is 0)
         healthRegen        += runStatStacks[RUN_STAT_HEALTH_REGEN] / 60f;
+        maxStamina          = STAMINA_BASE + STAMINA_PER_LEVEL * staminaLevel;
+        currentStamina      = maxStamina;
 
         currentHealth = maxHealth;
         currentShield = maxShield;
     }
+
+    private float dodgeChance() {
+        return DODGE_PER_LEVEL * dodgeLevel;
+    }
+
+    // Stamina a dodge costs: 100 at base, -10 per Dodge Cost upgrade, never below 1
+    private float dodgeCost() {
+        return Math.max(DODGE_MIN_COST, DODGE_BASE_COST - DODGE_COST_STEP * dodgeCostLevel);
+    }
+
+    // HUD size: text scale (readouts, bars, banner) and button scale, set from HUD_SIZE settings
+    private float hudTextScale()   { return HUD_TEXT_SCALES[hudSizeIndex]; }
+    private float hudButtonScale() { return HUD_BUTTON_SCALES[hudSizeIndex]; }
 
     private void loadUpgrades() {
         SharedPreferences prefs = getContext().getSharedPreferences("codebits_save", Context.MODE_PRIVATE);
@@ -507,6 +576,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             consumableHoldLevel[i] = prefs.getInt("consHold_" + i, 0);
         }
         fieldSlotLevel          = prefs.getInt("fieldSlotLevel", 0);
+        dodgeLevel              = prefs.getInt("dodgeLevel", 0);
+        staminaLevel            = prefs.getInt("staminaLevel", 0);
+        dodgeCostLevel          = prefs.getInt("dodgeCostLevel", 0);
+        hudSizeIndex            = Math.max(0, Math.min(HUD_SIZE_NAMES.length - 1, prefs.getInt("hudSize", 1)));
         vibrationEnabled        = prefs.getBoolean("vibrationEnabled", true);
         multiplierUnlocked      = prefs.getBoolean("multiplierUnlocked", false);
         tutorialSeen            = prefs.getBoolean("tutorialSeen", false);
@@ -554,6 +627,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 .putInt("codeBitsSpent", codeBitsSpent)
                 .putInt("statCodes", statCodes)
                 .putInt("fieldSlotLevel", fieldSlotLevel)
+                .putInt("dodgeLevel", dodgeLevel)
+                .putInt("staminaLevel", staminaLevel)
+                .putInt("dodgeCostLevel", dodgeCostLevel)
+                .putInt("hudSize", hudSizeIndex)
                 .putBoolean("multiplierUnlocked", multiplierUnlocked)
                 .putBoolean("tutorialSeen", tutorialSeen)
                 .putBoolean("vibrationEnabled", vibrationEnabled)
@@ -777,8 +854,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private float settingsTop() { return getHeight() * 0.34f; }
     private float[] settingsToggleRect()  { return menuButtonRect(settingsTop()); }
     private float[] settingsReplayRect()  { return menuButtonRect(settingsTop() + 150f); }
-    private float[] settingsUpdateRect()  { return menuButtonRect(settingsTop() + 300f); }
-    private float[] settingsBackRect()    { return menuButtonRect(settingsTop() + 520f); }
+    private float[] settingsHudSizeRect() { return menuButtonRect(settingsTop() + 300f); }
+    private float[] settingsUpdateRect()  { return menuButtonRect(settingsTop() + 450f); }
+    private float[] settingsBackRect()    { return menuButtonRect(settingsTop() + 700f); }
     // Stats screen
     private float[] statsBackRect()       { return menuButtonRect(getHeight() * 0.82f); }
     // Character screen: RESET sits inside the shop border, BACK sits below it
@@ -789,11 +867,21 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private float[] pauseSettingsRect()   { return menuButtonRect(getHeight() * 0.40f + 150f); }
     private float[] pauseMainMenuRect()   { return menuButtonRect(getHeight() * 0.40f + 300f); }
     // In-round MENU button, bottom-left corner
-    private float[] hudMenuRect()         { return new float[]{30f, getHeight() - 150f, 260f, getHeight() - 40f}; }
+    // HUD buttons keep their centre and scale with the HUD button size setting
+    private float[] scaledHudRect(float l, float t, float r, float b) {
+        float s = hudButtonScale();
+        float cx = (l + r) / 2f;
+        float cy = (t + b) / 2f;
+        float hw = (r - l) / 2f * s;
+        float hh = (b - t) / 2f * s;
+        return new float[]{cx - hw, cy - hh, cx + hw, cy + hh};
+    }
+
+    private float[] hudMenuRect()         { return scaledHudRect(30f, getHeight() - 150f, 260f, getHeight() - 40f); }
     // In-round FIRE button, bottom-right corner (hold to shoot)
-    private float[] fireButtonRect()      { return new float[]{getWidth() - 260f, getHeight() - 150f, getWidth() - 30f, getHeight() - 40f}; }
+    private float[] fireButtonRect()      { return scaledHudRect(getWidth() - 260f, getHeight() - 150f, getWidth() - 30f, getHeight() - 40f); }
     // In-round STAT button, next to MENU: opens the stat menu to spend Stat Codes
-    private float[] hudStatRect()         { return new float[]{280f, getHeight() - 150f, 510f, getHeight() - 40f}; }
+    private float[] hudStatRect()         { return scaledHudRect(280f, getHeight() - 150f, 510f, getHeight() - 40f); }
 
     // Stat menu: a panel with 3 offers and a CLOSE button
     private float[] statMenuPanelRect() {
@@ -908,6 +996,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             saveUpgrades();
         } else if (inside(settingsReplayRect(), x, y)) {
             startTutorial(true);
+        } else if (inside(settingsHudSizeRect(), x, y)) {
+            hudSizeIndex = (hudSizeIndex + 1) % HUD_SIZE_NAMES.length;
+            saveUpgrades();
         } else if (inside(settingsUpdateRect(), x, y)) {
             if (!updater.isBusy()) {
                 updater.start(status -> updateStatus = status);
@@ -1116,6 +1207,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             case ROW_CONS_HOLD + 1: return consumableHoldLevel[1];
             case ROW_CONS_HOLD + 2: return consumableHoldLevel[2];
             case ROW_FIELD_SLOTS: return fieldSlotLevel;
+            case ROW_DODGE: return dodgeLevel;
+            case ROW_STAMINA: return staminaLevel;
+            case ROW_DODGE_COST: return dodgeCostLevel;
             default: return 0;
         }
     }
@@ -1141,6 +1235,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             case ROW_CONS_HOLD + 1: consumableHoldLevel[1]++; break;
             case ROW_CONS_HOLD + 2: consumableHoldLevel[2]++; break;
             case ROW_FIELD_SLOTS: fieldSlotLevel++; break;
+            case ROW_DODGE: dodgeLevel++; break;
+            case ROW_STAMINA: staminaLevel++; break;
+            case ROW_DODGE_COST: dodgeCostLevel++; break;
         }
     }
 
@@ -1190,7 +1287,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             consumableHoldLevel[i] = 0;
         }
         fieldSlotLevel = 0;
-
+        dodgeLevel = 0;
+        staminaLevel = 0;
+        dodgeCostLevel = 0;
 
         applyUpgrades();
         saveUpgrades();
@@ -1205,6 +1304,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         playerY = homeY();
         currentHealth = maxHealth;
         currentShield = maxShield;
+        currentStamina = maxStamina;
+        enemyHueShift = 0f;
         enemies.clear();
         projectiles.clear();
         lastAttackGameTime = 0f;
@@ -1363,10 +1464,24 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 spawnTankEnemy(enemySpeed, enemyHealth);
             } else if (roll < 0.35f) {
                 spawnRunnerEnemy(enemySpeed, enemyHealth);
+            } else if (roll < 0.35f + EXPLODER_SPAWN_CHANCE) {
+                spawnExploderEnemy(enemySpeed, enemyHealth);
             } else {
                 spawnNormalEnemy(enemySpeed, enemyHealth);
             }
         }
+
+        // ===== Stamina: regenerates over time, spent on dodges =====
+        if (currentStamina < maxStamina) {
+            currentStamina = Math.min(maxStamina, currentStamina + STAMINA_REGEN * deltaTime);
+        }
+
+        // ===== Exploder zones: enemies inside get a short speed buff =====
+        updateExplodeZones(deltaTime);
+
+        // ===== Enemy palette eases toward the current 3-minute scaling stage =====
+        float hueTarget = enemyScaleStage() * ENEMY_HUE_SHIFT_PER_STEP;
+        enemyHueShift += (hueTarget - enemyHueShift) * Math.min(1f, ENEMY_HUE_EASE * deltaTime);
 
         // ===== Main boss abilities and poison =====
         for (Enemy e : new ArrayList<>(enemies)) {
@@ -1415,8 +1530,14 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             float dist = (float) Math.sqrt(dx * dx + dy * dy);
 
             if (dist < playerRadius + e.radius) {
-                float damage = e.damage;
-                if (currentShield > 0) {
+                // Dodge: needs enough stamina at the moment of contact. A dodge ignores the damage,
+                // and the enemy still disappears as it does on any contact.
+                boolean dodged = currentStamina >= dodgeCost() && dodgeChance() > 0f
+                        && random.nextFloat() < dodgeChance();
+                if (dodged) currentStamina -= dodgeCost();
+                float damage = dodged ? 0f : e.damage;
+                // Enemies that went through an exploder zone ignore the player's shield
+                if (currentShield > 0 && !dodged && e.buffTimer <= 0f) {
                     float absorbed = Math.min(currentShield, damage);
                     currentShield -= absorbed;
                     damage -= absorbed;
@@ -1431,7 +1552,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                     bossAlive = false;
                 }
 
-                lastDamageGameTime = gameTime;
+                if (!dodged) lastDamageGameTime = gameTime;
 
                 // Only actual health damage resets the multiplier
                 if (damage > 0f) {
@@ -1450,8 +1571,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             } else if (e.type == Enemy.TYPE_BOSS && e.variant == VARIANT_TOXIC) {
                 moveToxicOrbit(e, dx, dy, dist, deltaTime);
             } else {
-                e.x += (dx / dist) * e.speed * deltaTime;
-                e.y += (dy / dist) * e.speed * deltaTime;
+                float spd = e.speed * (e.buffTimer > 0f ? EXPLODE_BUFF_SPEED : 1f);
+                e.x += (dx / dist) * spd * deltaTime;
+                e.y += (dy / dist) * spd * deltaTime;
             }
         }
 
@@ -1524,6 +1646,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             Enemy hit = null;
             float bestT = Float.MAX_VALUE;
             for (Enemy e : enemies) {
+                if (invulnerable(e)) continue;   // shots pass through a Toxic boss that cannot be hurt yet
                 float t = segmentHitT(startX, startY, p.x, p.y, e.x, e.y, e.radius + PROJECTILE_RADIUS);
                 // Pierce: an enemy this shot already passed through cannot be hit again
                 if (t >= 0f && t < bestT && !p.struck.contains(e)) {
@@ -1589,6 +1712,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             o.put("gameTime", gameTime);
             o.put("currentHealth", currentHealth);
             o.put("currentShield", currentShield);
+            o.put("currentStamina", currentStamina);
             o.put("lastDamageGameTime", lastDamageGameTime);
             o.put("lastAttackGameTime", lastAttackGameTime);
             o.put("roundKills", roundKills);
@@ -1660,6 +1784,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 eo.put("abilityTimer", e.abilityTimer);
                 eo.put("shield", e.shield);
                 eo.put("maxShield", e.maxShield);
+                eo.put("invulnTimer", e.invulnTimer);
+                eo.put("buffTimer", e.buffTimer);
                 list.put(eo);
             }
             o.put("enemies", list);
@@ -1745,6 +1871,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             applyUpgrades();
             currentHealth = (float) o.getDouble("currentHealth");
             currentShield = (float) o.getDouble("currentShield");
+            currentStamina = (float) o.optDouble("currentStamina", maxStamina);
+            enemyHueShift = enemyScaleStage() * ENEMY_HUE_SHIFT_PER_STEP;   // loaded runs skip the easing
 
             enemies.clear();
             JSONArray list = o.getJSONArray("enemies");
@@ -1762,6 +1890,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 e.abilityTimer = (float) eo.getDouble("abilityTimer");
                 e.shield = (float) eo.getDouble("shield");
                 e.maxShield = (float) eo.getDouble("maxShield");
+                e.invulnTimer = (float) eo.optDouble("invulnTimer", 0.0);
+                e.buffTimer = (float) eo.optDouble("buffTimer", 0.0);
                 enemies.add(e);
             }
 
@@ -1899,6 +2029,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         }
         int reward = Math.round(hit.reward * greedMultiplier);
         codeBits += reward;
+        if (hit.type == Enemy.TYPE_EXPLODER) spawnExplodeZone(hit);
 
         roundKills++;
         roundCodeBitsEarned += reward;
@@ -2040,7 +2171,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         Enemy best = null;
         float bestD2 = range * range;
         for (Enemy e : enemies) {
-            if (exclude.contains(e)) continue;
+            if (exclude.contains(e) || invulnerable(e)) continue;
             float dx = e.x - x;
             float dy = e.y - y;
             float d2 = dx * dx + dy * dy;
@@ -2115,6 +2246,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 float dps = playerDamage() * GAS_DPS_MULT * p.dmgMult;
                 float radius = GAS_RADIUS * p.size;
                 for (Enemy e : new ArrayList<>(enemies)) {
+                    if (invulnerable(e)) continue;
                     float dx = e.x - p.x;
                     float dy = e.y - p.y;
                     if (dx * dx + dy * dy <= radius * radius) {
@@ -2130,6 +2262,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             if (w.type != CONS_WALL) continue;
             for (Enemy e : new ArrayList<>(enemies)) {
                 if (w.kills >= WALL_KILLS) break;
+                if (invulnerable(e)) continue;
                 if (distToSegment(e.x, e.y, w.x, w.y, w.x2, w.y2) < e.radius + WALL_THICKNESS) {
                     registerKill(e);
                     enemies.remove(e);
@@ -2179,6 +2312,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         for (int i = 0; i < CONS_COUNT; i++) consumableInventory[i] = 0;
         placedItems.clear();
         lightningArcs.clear();
+        explodeZones.clear();
         bossBaseBonus = 0f;
         shopOpen = false;
         inventoryOpen = false;
@@ -2226,13 +2360,14 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     }
 
     // ----- Layout -----
-    private float[] hudShopRect() { return new float[]{530f, getHeight() - 150f, 760f, getHeight() - 40f}; }
+    private float[] hudShopRect() { return scaledHudRect(530f, getHeight() - 150f, 760f, getHeight() - 40f); }
 
     // Round button with an embossed bag. Its centre is in the top right, under the HUD strip.
     private float[] bagButtonRect() {
         float cx = getWidth() - 90f;
         float cy = 190f;
-        return new float[]{cx - 46f, cy - 46f, cx + 46f, cy + 46f};
+        float r = 46f * hudButtonScale();
+        return new float[]{cx - r, cy - r, cx + r, cy + r};
     }
 
     // Inventory panel: a strip just above the bottom buttons
@@ -2346,10 +2481,14 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         float cx = (r[0] + r[2]) / 2f;
         float cy = (r[1] + r[3]) / 2f;
         boolean pressed = pressedAt(r);
+        float s = hudButtonScale();
+        canvas.save();
+        canvas.scale(s, s, cx, cy);   // the whole button, icon included, scales together
         canvas.drawCircle(cx, cy, 46f, pressed || inventoryOpen ? accentPressedPaint : accentPaint);
         drawBagIcon(canvas, cx + 2f, cy + 3f, 0xFF4A2C00);   // shadow
         drawBagIcon(canvas, cx - 1f, cy - 2f, 0xFFFFE08A);   // highlight
         drawBagIcon(canvas, cx, cy, 0xFF8C5A00);             // the bag
+        canvas.restore();
     }
 
     private void drawConsumableIcon(Canvas canvas, int type, float cx, float cy, float scale) {
@@ -2496,13 +2635,13 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             }
         }
         if (sb.length() > 0) {
-            smallText.setTextSize(24f);
+            smallText.setTextSize(24f * hudTextScale());
             smallText.setColor(COLOR_TEXT);
             canvas.drawText(sb.toString().trim(), 32f, 152f, smallText);
         }
         String synergies = synergyList();
         if (!synergies.isEmpty()) {
-            smallText.setTextSize(24f);
+            smallText.setTextSize(24f * hudTextScale());
             smallText.setColor(Color.parseColor("#FFB74D"));
             canvas.drawText("Synergy: " + synergies, 32f, 180f, smallText);
             smallText.setColor(COLOR_TEXT);
@@ -2513,7 +2652,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private void drawBanner(Canvas canvas) {
         if (bannerTimer <= 0f) return;
         bannerPaint.setColor(Color.parseColor("#FFB74D"));
-        bannerPaint.setTextSize(40f);
+        bannerPaint.setTextSize(40f * hudTextScale());
         bannerPaint.setFakeBoldText(true);
         canvas.drawText(bannerText, (getWidth() - bannerPaint.measureText(bannerText)) / 2f, 210f, bannerPaint);
     }
@@ -2595,6 +2734,16 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     }
 
     // Small and fast: half health, 1.9x speed, double contact damage
+    // Small and round: 1.1x speed, 0.7x health, 1.5x reward. Bursts into a speed zone when killed.
+    private void spawnExploderEnemy(float speed, float health) {
+        float m = enemyMultiplier();
+        float[] pos = randomEdgePosition();
+        float damage = (8f + gameTime * 0.4f) * m + enemyFlatBonus;
+        int reward = Math.round(1.5f * (3 + (int) (gameTime / 15)) * m + enemyFlatBonus);
+        float hp = health * 0.7f * m + enemyFlatBonus;
+        enemies.add(new Enemy(pos[0], pos[1], 22f, speed * 1.1f * m * enemySpeedScale, hp, hp, damage, reward, Enemy.TYPE_EXPLODER));
+    }
+
     private void spawnRunnerEnemy(float speed, float health) {
         float m = enemyMultiplier();
         float[] pos = randomEdgePosition();
@@ -2647,6 +2796,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     // Runs every frame for each main boss. Each variant has its own behaviour.
     private void updateBossAbility(Enemy e, float dt) {
+        if (e.invulnTimer > 0f) e.invulnTimer -= dt;
         switch (e.variant) {
             case VARIANT_TOXIC:
                 e.abilityTimer -= dt;
@@ -2672,9 +2822,61 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 // Slow at full health, faster as its health drops
                 float healthFraction = Math.max(0f, e.health / e.maxHealth);
                 e.speed = e.baseSpeed * (COLOSSUS_MIN_SPEED + COLOSSUS_SPEED_GAIN * (1f - healthFraction));
+                // Shield regenerates continuously (no delay after a hit). Once it reaches 0 it does not come back.
+                if (e.shield > 0f) {
+                    e.shield = Math.min(e.maxShield, e.shield + e.maxShield * COLOSSUS_SHIELD_REGEN * dt);
+                }
                 break;
             }
         }
+    }
+
+    // Regular enemies are shifted in hue once per 3-minute scaling step. The step count is
+    // recovered from the enemy speed scale, which halves at each step.
+    private int enemyScaleStage() {
+        if (enemySpeedScale >= 1f) return 0;
+        return Math.round((float) (-Math.log(enemySpeedScale) / Math.log(2)));
+    }
+
+    // Base colour shifted by the current palette hue. Bosses keep their own colours.
+    private int enemyPaletteColor(int base) {
+        float[] hsv = new float[3];
+        Color.colorToHSV(base, hsv);
+        hsv[0] = (hsv[0] + enemyHueShift) % 360f;
+        return Color.HSVToColor(hsv);
+    }
+
+    // Exploder zones: timer runs down, and enemies inside get the speed buff (refreshed while they stay)
+    private void updateExplodeZones(float dt) {
+        Iterator<float[]> it = explodeZones.iterator();
+        while (it.hasNext()) {
+            float[] z = it.next();
+            z[2] -= dt;
+            if (z[2] <= 0f) {
+                it.remove();
+                continue;
+            }
+            for (Enemy e : enemies) {
+                float dx = e.x - z[0];
+                float dy = e.y - z[1];
+                if (dx * dx + dy * dy <= EXPLODE_ZONE_RADIUS * EXPLODE_ZONE_RADIUS) {
+                    e.buffTimer = EXPLODE_BUFF_TIME;
+                }
+            }
+        }
+        for (Enemy e : enemies) {
+            if (e.buffTimer > 0f) e.buffTimer -= dt;
+        }
+    }
+
+    // An exploder dies: it leaves a zone that lasts EXPLODE_ZONE_TIME seconds
+    private void spawnExplodeZone(Enemy e) {
+        explodeZones.add(new float[]{e.x, e.y, EXPLODE_ZONE_TIME});
+    }
+
+    // True while an enemy cannot take damage (the Toxic boss before its 3-second window ends)
+    private boolean invulnerable(Enemy e) {
+        return e.invulnTimer > 0f;
     }
 
     // Healer aura: the base radius, scaled up with the boss number (its level)
@@ -2737,6 +2939,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             pos = randomMapPosition();
         }
 
+        if (variant == VARIANT_HEALER) health *= HEALER_HEALTH_MULT;
         health += enemyFlatBonus + bossBaseBonus;   // flat, so it is added after the Colossus health multiplier
         Enemy boss = new Enemy(pos[0], pos[1], radius, speed, health, health, damage, reward, Enemy.TYPE_BOSS);
         boss.name = VARIANT_NAMES[variant] + " Boss";
@@ -2748,6 +2951,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         }
         if (variant == VARIANT_TOXIC) {
             boss.abilityTimer = 4f;         // first poison cloud after a few seconds
+            boss.invulnTimer = TOXIC_INVULN_TIME;   // cannot take damage for the first 3 seconds
         }
         enemies.add(boss);
         bossAlive = true;
@@ -2868,7 +3072,12 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             } else {
                 paint = enemyPaint;
             }
+            // Regular enemies follow the scaling palette; bosses keep their own colours
+            if (e.type != Enemy.TYPE_BOSS) paint.setColor(enemyPaletteColor(ENEMY_BASE_COLORS[e.type]));
             canvas.drawCircle(e.x, e.y, e.radius, paint);
+            if (e.type == Enemy.TYPE_BOSS && invulnerable(e)) {
+                canvas.drawCircle(e.x, e.y, e.radius + 8f, invulnPaint);   // Toxic: cannot take damage yet
+            }
             if (e.type == Enemy.TYPE_BOSS && e.shield > 0f) {
                 canvas.drawCircle(e.x, e.y, e.radius + 10f, shieldRingPaint);   // Colossus shield is up
             }
@@ -2886,6 +3095,18 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 smallText.setColor(Color.WHITE);
                 canvas.drawText(e.name, e.x - smallText.measureText(e.name) / 2f, barY - 10f, smallText);
             }
+        }
+
+        // Exploder zones: a short-lived patch that speeds up enemies inside it
+        for (float[] z : explodeZones) {
+            float fade = Math.max(0f, z[2] / EXPLODE_ZONE_TIME);
+            explodePaint.setAlpha((int) (90 * fade));
+            canvas.drawCircle(z[0], z[1], EXPLODE_ZONE_RADIUS, explodePaint);
+            invulnPaint.setColor(0xFFFFAB40);
+            invulnPaint.setAlpha((int) (200 * fade));
+            canvas.drawCircle(z[0], z[1], EXPLODE_ZONE_RADIUS, invulnPaint);
+            invulnPaint.setColor(0xFFFFFFFF);
+            invulnPaint.setAlpha(160);
         }
 
         // Consumables on the field
@@ -2907,9 +3128,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         drawRunDrops(canvas);
 
         // In-round MENU button and STAT button (shows how many Stat Codes are held)
-        drawButton(canvas, hudMenuRect(), "MENU");
-        drawButton(canvas, hudStatRect(), "STAT " + statCodes);
-        drawButton(canvas, hudShopRect(), "SHOP");
+        drawHudButton(canvas, hudMenuRect(), "MENU");
+        drawHudButton(canvas, hudStatRect(), "STAT " + statCodes);
+        drawHudButton(canvas, hudShopRect(), "SHOP");
         drawBagButton(canvas);
 
         // FIRE button: highlighted while held
@@ -2918,11 +3139,11 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 firePressed ? firePressedPaint : accentPaint);
         // Amber when idle (dark text), red while held (white text)
         Paint fireText = firePressed ? textPaint : darkTextPaint;
-        fireText.setTextSize(48f);
+        fireText.setTextSize(48f * hudButtonScale());
         String fireLabel = autoFire ? "AUTO" : "FIRE";
         canvas.drawText(fireLabel, (fire[0] + fire[2] - fireText.measureText(fireLabel)) / 2f,
                 (fire[1] + fire[3]) / 2f + fireText.getTextSize() / 3f, fireText);
-        fireText.setTextSize(firePressed ? 42f : 48f);
+        fireText.setTextSize((firePressed ? 42f : 48f) * hudButtonScale());
 
         if (inventoryOpen) drawInventory(canvas);
         drawItemGhost(canvas);
@@ -3032,15 +3253,20 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     // Standard button: blue face, white text. Shrinks slightly while touched.
     private void drawButton(Canvas canvas, float[] r, String label) {
-        drawButtonFace(canvas, r, label, false);
+        drawButtonFace(canvas, r, label, false, 1f);
+    }
+
+    // HUD buttons (MENU, STAT, SHOP): label scales with the HUD button size
+    private void drawHudButton(Canvas canvas, float[] r, String label) {
+        drawButtonFace(canvas, r, label, false, hudButtonScale());
     }
 
     // Main action button: amber face, dark text
     private void drawPrimaryButton(Canvas canvas, float[] r, String label) {
-        drawButtonFace(canvas, r, label, true);
+        drawButtonFace(canvas, r, label, true, 1f);
     }
 
-    private void drawButtonFace(Canvas canvas, float[] r, String label, boolean primary) {
+    private void drawButtonFace(Canvas canvas, float[] r, String label, boolean primary, float textScale) {
         boolean pressed = pressedAt(r);
         float inset = pressed ? 5f : 0f;
         Paint face = primary ? (pressed ? accentPressedPaint : accentPaint)
@@ -3048,7 +3274,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         canvas.drawRoundRect(r[0] + inset, r[1] + inset, r[2] - inset, r[3] - inset, 22f, 22f, face);
 
         Paint text = primary ? darkTextPaint : textPaint;
-        text.setTextSize(48f);
+        text.setTextSize(48f * textScale);
         float textY = (r[1] + r[3]) / 2f + text.getTextSize() / 3f;
         // Centre on the button itself (the HUD MENU button is not screen-centred)
         float textX = (r[0] + r[2] - text.measureText(label)) / 2f;
@@ -3275,19 +3501,21 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         drawHudBar(canvas, 32f, 24f, barW, 26f, currentHealth / maxHealth, hpLabel, hudHealthPaint);
         drawHudBar(canvas, 32f, 56f, barW, 26f, maxShield > 0f ? currentShield / maxShield : 0f,
                 "SHIELD " + (int) currentShield + "/" + (int) maxShield, hudShieldPaint);
+        drawHudBar(canvas, 32f, 88f, barW, 26f, maxStamina > 0f ? currentStamina / maxStamina : 0f,
+                "STAMINA " + (int) currentStamina + "/" + (int) maxStamina, hudStaminaPaint);
 
-        textPaint.setTextSize(34f);
+        textPaint.setTextSize(34f * hudTextScale());
         String bits = "Code Bits " + codeBits;
         canvas.drawText(bits, right - textPaint.measureText(bits), 48f, textPaint);
         textPaint.setTextSize(42f);
 
-        smallText.setTextSize(26f);
+        smallText.setTextSize(26f * hudTextScale());
         smallText.setColor(COLOR_TEXT);
         String kills = "Kills " + roundKills + "   Best " + highscore;
         if (multiplierUnlocked) kills += String.format("   Dmg x%.4f", damageMultiplier);
         canvas.drawText(kills, right - smallText.measureText(kills), 88f, smallText);
 
-        smallText.setTextSize(24f);
+        smallText.setTextSize(24f * hudTextScale());
         int seconds = (int) gameTime;
         String timeInfo = String.format(Locale.US, "Time %d:%02d   Enemy x%.1f", seconds / 60, seconds % 60, enemyMultiplier());
         canvas.drawText(timeInfo, 32f, 116f, smallText);
@@ -3305,7 +3533,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         }
         canvas.drawText(status, right - smallText.measureText(status), 116f, smallText);
         smallText.setColor(COLOR_TEXT);
-        smallText.setTextSize(26f);
+        smallText.setTextSize(26f * hudTextScale());
     }
 
     // A filled bar with a label inside it
@@ -3314,10 +3542,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         canvas.drawRoundRect(x, y, x + barW, y + barH, 8f, 8f, hudBarBgPaint);
         float f = Math.max(0f, Math.min(1f, fraction));
         if (f > 0f) canvas.drawRoundRect(x, y, x + barW * f, y + barH, 8f, 8f, fill);
-        smallText.setTextSize(20f);
+        smallText.setTextSize(20f * hudTextScale());
         smallText.setColor(COLOR_TEXT);
         canvas.drawText(label, x + 8f, y + barH - 7f, smallText);
-        smallText.setTextSize(26f);
+        smallText.setTextSize(26f * hudTextScale());
     }
 
     private void drawPauseOverlay(Canvas canvas) {
@@ -3339,6 +3567,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
         drawButton(canvas, settingsToggleRect(), "VIBRATION: " + (vibrationEnabled ? "ON" : "OFF"));
         drawButton(canvas, settingsReplayRect(), "REPLAY TUTORIAL");
+        drawButton(canvas, settingsHudSizeRect(), "HUD SIZE: " + HUD_SIZE_NAMES[hudSizeIndex]);
         drawButton(canvas, settingsUpdateRect(), updater.isBusy() ? "CHECKING..." : "UPDATE FROM GITHUB");
         if (!updateStatus.isEmpty()) {
             smallText.setTextSize(30f);
@@ -3570,6 +3799,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             case ROW_CONS_HOLD + 1: return "GAS HOLD";
             case ROW_CONS_HOLD + 2: return "WALL HOLD";
             case ROW_FIELD_SLOTS: return "FIELD SLOTS";
+            case ROW_DODGE: return "DODGE";
+            case ROW_STAMINA: return "STAMINA";
+            case ROW_DODGE_COST: return "DODGE COST";
             default: return "";
         }
     }
@@ -3595,6 +3827,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             case ROW_CONS_HOLD + 1: return "Holds " + consumableHoldMax(CONS_GAS);
             case ROW_CONS_HOLD + 2: return "Holds " + consumableHoldMax(CONS_WALL);
             case ROW_FIELD_SLOTS: return "On field " + fieldSlotsMax();
+            case ROW_DODGE: return String.format(Locale.US, "Chance: %d%%", Math.round(dodgeChance() * 100f));
+            case ROW_STAMINA: return "Max stamina: " + String.format(Locale.US, "%.1f", STAMINA_BASE + STAMINA_PER_LEVEL * staminaLevel);
+            case ROW_DODGE_COST: return "Dodge costs " + (int) dodgeCost();
             default: return "";
         }
     }
@@ -3638,8 +3873,11 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         public static final int TYPE_BOSS = 2;
         public static final int TYPE_TANK = 3;    // large, slow, tanky, low contact damage
         public static final int TYPE_RUNNER = 4;  // small, fast, fragile, high contact damage
+        public static final int TYPE_EXPLODER = 5; // bursts when killed, leaving a speed-up zone
 
         public float x, y;
+        public float invulnTimer = 0f;    // Toxic boss: seconds left before it can take damage
+        public float buffTimer = 0f;      // Exploder zone: seconds left of the speed buff
         public final float radius;
         public float speed;               // the Colossus changes this as its health drops; the Healer stays at 0
         public float baseSpeed;           // halved by each 3-minute enemy scaling step

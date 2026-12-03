@@ -58,15 +58,17 @@ Main Bosses cycle in order: Toxic, Healer, Colossus, Toxic, ...
 
 | Variant  | Spawn                  | Behaviour |
 |----------|------------------------|-----------|
-| Toxic    | Random spot on the map | Flies in until it circles the player at 240px. Every 6s throws a poison orb (first after 4s). A hit starts poison lasting 4s at 9 HP/s for the first Toxic (+50% per boss number). Ignores shield. |
-| Healer   | Random spot on the map | Never moves. Heals enemies inside its aura by 4.5% of their max health per second. The aura is 340px for the first Healer and grows 15% per boss number. |
-| Colossus | Edge                   | Giant with 4x the health of a Main Boss and a shield pool worth half its health. Slow at full health (0.4x speed), up to 2.0x as its health drops. |
+| Toxic    | Random spot on the map | Flies in until it circles the player at 240px. Every 6s throws a poison orb (first after 4s). A hit starts poison lasting 4s at 9 HP/s for the first Toxic (+50% per boss number). Ignores shield. Invulnerable for the first 3s after it spawns (shots pass through it). |
+| Healer   | Random spot on the map | Never moves. Heals enemies inside its aura by 4.5% of their max health per second. The aura is 340px for the first Healer and grows 15% per boss number. Base health is tripled (+200%). |
+| Colossus | Edge                   | Giant with 4x the health of a Main Boss and a shield pool worth half its health. The shield regenerates continuously (4% of its max per second) until it reaches 0, and then does not come back. Slow at full health (0.4x speed), up to 2.0x as its health drops. |
 
-**Boss clear:** whenever a Main Boss spawns, every regular enemy on screen (Normal, Tank, Runner) is cleared, with no rewards. Mini-Bosses are not cleared. Each regular enemy cleared adds +1 to the base health and base damage of Main Bosses for the rest of the run.
+**Exploder** (regular enemy, about 15% of spawns): small and round. When killed by your shots, consumables or walls, it bursts into a 2-second zone. Enemies inside the zone are sped up for 3 seconds after they leave it, and their contact hits ignore your shield.
+
+**Boss clear:** whenever a Main Boss spawns, every regular enemy on screen (Normal, Tank, Runner, Exploder) is cleared, with no rewards. Mini-Bosses are not cleared. Each regular enemy cleared adds +1 to the base health and base damage of Main Bosses for the rest of the run.
 
 ## Timed Scaling
 
-- **Every 3 minutes:** enemy movement speed is halved. The speed lost is added as a flat amount to every enemy's health, contact damage and reward (alive and new enemies). Speed and size are not changed.
+- **Every 3 minutes:** enemy movement speed is halved. The speed lost is added as a flat amount to every enemy's health, contact damage and reward (alive and new enemies). Speed and size are not changed. Regular enemies also shift to a new colour palette at each step, so you can see the change.
 - **Every 4 minutes:** the arena zooms out 5% around the player. Everything looks smaller and the play area grows. The zoom stops at 50%.
 
 ## Run Drops (removed when the run ends)
@@ -157,6 +159,9 @@ Each consumable has its own hold upgrade, so the three inventories grow separate
 | Greed               | 1.0x       | Multiplier on Code Bits earned per kill             |
 | Crit Chance         | 0%         | Chance each hit is a critical hit (+1% per level, max level 100) |
 | Crit Damage         | 2.0x       | Damage multiplier on a critical hit (+1x per level, max level 10 = 12x) |
+| Dodge               | 0%         | Chance a contact hit is dodged (+5% per level, max level 10 = 50%). Needs enough stamina; the enemy still disappears |
+| Stamina             | 100        | Stamina pool (+1.5 per level, max level 10 = 115). Dodges spend it and it regenerates at 20 per second |
+| Dodge Cost          | 100        | Stamina one dodge costs (-10 per level, minimum 1 at level 10) |
 
 - Greed costs 5× the normal upgrade price for the same level
 - Crit Chance goes up to level 100 and Crit Damage up to level 10. Both use a gentler cost curve
@@ -167,6 +172,7 @@ Each consumable has its own hold upgrade, so the three inventories grow separate
 ## Controls
 
 - Fully automatic combat
+- **SETTINGS > HUD SIZE:** SMALL, DEFAULT (the original size) or LARGE. Text and buttons scale separately.
 - **FIRE:** hold to shoot. Tap to turn **AUTO** on or off. AUTO keeps firing after you let go, and stays on when a menu is open.
 - **STAT:** spend a Stat Code on a random stat (3 offers)
 - **SHOP:** buy consumables (the round pauses while open)
