@@ -70,7 +70,8 @@ Main Bosses cycle in order: Toxic, Healer, Colossus, Toxic, ...
 
 - **Every 3 minutes:** enemy movement speed is halved. The speed lost is added as a flat amount to every enemy's health, contact damage and reward (alive and new enemies). Speed and size are not changed. Regular enemies also shift to a new colour palette at each step, so you can see the change.
 - **Every 4 minutes:** the arena zooms out 5% around the player over 3 seconds. Everything looks smaller and the play area grows. The zoom stops at 50%.
-- **Every 4 minutes, if a Main Boss is due:** a spawn surge. For 2 seconds, enemies spawn 5× as fast. The surge starts after the boss clear, so the horde that follows the boss is not cleared by it.
+- **Every 4 minutes, with the Main Boss:** a horde. For 5 seconds, enemies spawn 5× as fast. It starts right after the Main Boss and its boss clear, so the horde is not cleared by it.
+- **Horde strength:** each horde doubles the health and contact damage of every enemy spawned after it, for the rest of the run. After one horde, new enemies are 2×; after two, 4×; and so on. Enemies already on the field are not changed.
 
 ## Run Drops (removed when the run ends)
 
@@ -200,7 +201,7 @@ Non-circle player shapes turn to face your aim. **SETTINGS > COSMETIC AIM SPIN**
 - **PAUSE > NEW RUN:** ends the current run now. It takes you to the end-of-round screen with that run's stats, the same as a death.
 - **FIRE:** hold to shoot. Tap to turn **AUTO** on or off. AUTO keeps firing after you let go, and stays on when a menu is open.
 - **AIM BY TOUCH:** touch the play field where you want to aim. The character turns toward that point and fires while your finger is down. Auto-aim takes over again when you lift it. Touches on HUD buttons and inside an open inventory do not aim.
-- **STAT:** spend a Stat Code on a random stat (3 offers). In the STAT menu, **AUTO STAT** (on or off) spends each Stat Code on a random offer as soon as you earn it, without opening the menu.
+- **STAT:** spend a Stat Code on a random stat (3 offers). **Hold** the STAT button to turn **AUTO STAT** on or off. While it is on, each Stat Code is spent on a random offer as soon as you earn it, without opening the menu. The button shows AUTO while it is on.
 - **SETTINGS > GAME SPEED:** a slider with five notches, from 0.33× to 3× in both directions (0.33×, 0.58×, 1×, 1.73×, 3×). It changes how fast the round runs, including enemies, shots and timers.
 - **SHOP:** buy consumables (the round pauses while open)
 - **Bag:** open or close the inventory. Drag items onto the field to place them

@@ -257,8 +257,13 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private int gameSpeedStep = 0;                                     // settings slider: -2..2, speed = 3^(step/2)
     private boolean settingsSliderDragging = false;                    // the game speed slider is being dragged
     private boolean statAutoSelect = false;                            // stat codes are spent on a random offer automatically
+    private int statHoldPointerId = -1;                                // finger pressing the STAT button, or -1
+    private long statHoldStartMs = 0L;                                 // when that press started
+    private boolean statHoldDone = false;                              // this press already toggled AUTO STAT (so release does not open the menu)
+    private static final long STAT_HOLD_MS = 500L;                     // press this long on STAT to toggle AUTO STAT
     private float nextSurgeTime = SURGE_INTERVAL;                      // next spawn surge
     private float surgeTimer = 0f;                                     // seconds left in the current surge
+    private int hordeCount = 0;                                        // hordes started this run; enemies spawned after N hordes get x2^N strength
     // character / upgrade screen inside the main menu
     private boolean resetArmed = false;         // first tap of RESET STATS; second tap confirms
     private boolean paused = false;             // in-round pause menu
@@ -484,8 +489,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final float ZOOM_INTERVAL = 240f;
     // Spawn surge: every 4 minutes, enemies spawn much faster for a short time (see update)
     private static final float SURGE_INTERVAL = 240f;
-    private static final float SURGE_TIME = 2f;
+    private static final float SURGE_TIME = 5f;
     private static final float SURGE_SPAWN_MULT = 5f;
+    private static final float SURGE_STRENGTH_MULT = 2f;   // health and damage of surge enemies
     private static final float ZOOM_STEP = 0.95f;
     private static final float ZOOM_MIN = 0.5f;
     private static final float ZOOM_ANIM_TIME = 3f;     // the zoom eases from the old value to the new one over this many seconds
@@ -854,6 +860,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     @Override
     public boolean onTouchEvent(MotionEvent event) {
         updateFireButton(event);
+        updateStatHoldTouch(event);
         if (tutorialActive) updateTutorialFire(event);
         updateItemDrag(event);
         if (event.getActionMasked() == MotionEvent.ACTION_DOWN) touchPointerId = event.getPointerId(0);
@@ -1088,7 +1095,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     // Stat menu: a panel with 3 offers and a CLOSE button
     private float[] statMenuPanelRect() {
         float top = getHeight() * 0.22f;
-        return new float[]{SHOP_MARGIN, top, getWidth() - SHOP_MARGIN, top + 880f};
+        return new float[]{SHOP_MARGIN, top, getWidth() - SHOP_MARGIN, top + 760f};
     }
 
     private float[] statOfferRect(int i) {
@@ -1097,11 +1104,6 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         return new float[]{p[0] + 30f, top, p[2] - 30f, top + 120f};
     }
 
-    // AUTO STAT toggle: sits between the offers and CLOSE
-    private float[] statAutoRect() {
-        float[] p = statMenuPanelRect();
-        return new float[]{p[0] + 30f, p[1] + 600f, p[2] - 30f, p[1] + 720f};
-    }
 
     private float[] statCloseRect() {
         float[] p = statMenuPanelRect();
@@ -1145,6 +1147,45 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 break;
         }
         firePressed = firePointerId != -1 || autoFire;
+    }
+
+    // STAT button: a tap opens the stat menu; holding it toggles AUTO STAT. The hold is checked in
+    // updateStatHold() each frame, so the toggle happens while the finger is still down.
+    private void updateStatHoldTouch(MotionEvent event) {
+        int action = event.getActionMasked();
+        int idx = event.getActionIndex();
+        switch (action) {
+            case MotionEvent.ACTION_DOWN:
+            case MotionEvent.ACTION_POINTER_DOWN:
+                if (statHoldPointerId == -1 && roundActive() && inside(hudStatRect(), event.getX(idx), event.getY(idx))) {
+                    statHoldPointerId = event.getPointerId(idx);
+                    statHoldStartMs = System.currentTimeMillis();
+                    statHoldDone = false;
+                }
+                break;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_POINTER_UP:
+                if (statHoldPointerId != -1 && event.getPointerId(idx) == statHoldPointerId) statHoldPointerId = -1;
+                break;
+            case MotionEvent.ACTION_CANCEL:
+                statHoldPointerId = -1;
+                break;
+        }
+    }
+
+    private void updateStatHold() {
+        if (statHoldPointerId == -1 || statHoldDone || !roundActive()) return;
+        if (System.currentTimeMillis() - statHoldStartMs >= STAT_HOLD_MS) {
+            statHoldDone = true;
+            statAutoSelect = !statAutoSelect;
+            saveUpgrades();
+            showBanner(statAutoSelect ? "AUTO STAT ON" : "AUTO STAT OFF");
+        }
+    }
+
+    // True during a round, when the HUD buttons (and so the STAT button) are active
+    private boolean roundActive() {
+        return !(showMenu || isGameOver || showUpgradeScreen || paused || tutorialActive || statMenuOpen || shopOpen);
     }
 
     private static boolean inside(float[] r, float x, float y) {
@@ -1300,7 +1341,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         if (inside(hudMenuRect(), x, y)) {
             paused = true;
         } else if (inside(hudStatRect(), x, y)) {
-            openStatMenu();
+            if (!statHoldDone) openStatMenu();   // a press that toggled AUTO STAT does not open the menu
         } else if (inside(hudShopRect(), x, y)) {
             openConsumableShop();
         } else if (inside(bagButtonRect(), x, y)) {
@@ -1324,12 +1365,6 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 buyStatUpgrade(i);
                 return;
             }
-        }
-        if (inside(statAutoRect(), x, y)) {
-            buttonClickVibe();
-            statAutoSelect = !statAutoSelect;
-            saveUpgrades();
-            return;
         }
         if (inside(statCloseRect(), x, y)) {
             buttonClickVibe();
@@ -1717,6 +1752,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         nextZoomTime = ZOOM_INTERVAL;
         nextSurgeTime = SURGE_INTERVAL;
         surgeTimer = 0f;
+        hordeCount = 0;
         worldZoom = 1f;
         zoomFrom = 1f;
         zoomTo = 1f;
@@ -1814,6 +1850,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     public void update(float deltaTime) {
         updateShopHold();   // runs in the shop too, so it comes before the round-only early return
         updateShopRepeat();
+        updateStatHold();
         if (bannerTimer > 0f) bannerTimer -= deltaTime;   // counts down in the shop too, so the banner shows above it
         if (showMenu || isGameOver || showUpgradeScreen || paused || tutorialActive || statMenuOpen || shopOpen) return;
 
@@ -1860,11 +1897,17 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         // ===== Boss / Mini-Boss spawning =====
         // A 4-minute surge starts only when a main boss is due at that mark. The surge begins after the
         // boss check, so the boss clear event runs first and the horde that follows is not wiped out.
-        boolean mainBossDue = gameTime >= nextBossTime;
-        handleBossSpawns();
+        // A horde starts every 4 minutes, in the same frame as the main boss slot, so it always comes right after the boss.
+        // Enemies spawned while a horde runs (including a mini boss in that window) get the x2 strength buff.
+        int spawnMark = enemies.size();
+        boolean mainSlot = handleBossSpawns();
+        int afterBoss = enemies.size();
         if (gameTime >= nextSurgeTime) {
             nextSurgeTime += SURGE_INTERVAL;
-            if (mainBossDue) surgeTimer = SURGE_TIME;
+            if (mainSlot) {
+                surgeTimer = SURGE_TIME;
+                hordeCount++;   // each horde doubles the strength of enemies spawned after it, for the rest of the run
+            }
         }
         if (surgeTimer > 0f) surgeTimer = Math.max(0f, surgeTimer - deltaTime);
 
@@ -1883,6 +1926,17 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 spawnExploderEnemy(enemySpeed, enemyHealth);
             } else {
                 spawnNormalEnemy(enemySpeed, enemyHealth);
+            }
+        }
+        // Horde buff: enemies spawned after N hordes get x2^N strength (health and contact damage), compounding.
+        // The main boss that opens a horde is spawned before that horde's buff, so it is skipped.
+        if (hordeCount > 0) {
+            float strength = (float) Math.pow(SURGE_STRENGTH_MULT, hordeCount);
+            for (int i = mainSlot ? afterBoss : spawnMark; i < enemies.size(); i++) {
+                Enemy se = enemies.get(i);
+                se.health *= strength;
+                se.maxHealth *= strength;
+                se.damage *= strength;
             }
         }
 
@@ -2247,6 +2301,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             o.put("mainBossSpawnCount", mainBossSpawnCount);
             o.put("nextSurgeTime", nextSurgeTime);
             o.put("surgeTimer", surgeTimer);
+            o.put("hordeCount", hordeCount);
             o.put("damageMultiplier", damageMultiplier);
             o.put("nextMiniBossTime", nextMiniBossTime);
             o.put("nextBossTime", nextBossTime);
@@ -2353,6 +2408,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             roundDodges = o.optInt("roundDodges", 0);
             nextSurgeTime = (float) o.optDouble("nextSurgeTime", SURGE_INTERVAL);
             surgeTimer = (float) o.optDouble("surgeTimer", 0f);
+            // Saves from the single-buff build stored a boolean: that counts as one horde
+            hordeCount = o.has("hordeCount") ? o.optInt("hordeCount", 0)
+                    : (o.optBoolean("hordeBuffActive", false) ? 1 : 0);
             Arrays.fill(roundKillsByType, 0);
             JSONArray rkt = o.optJSONArray("roundKillsByType");
             if (rkt != null) {
@@ -3459,7 +3517,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         return (t >= 0f && t <= 1f) ? t : -1f;
     }
 
-    private void handleBossSpawns() {
+    // Returns true when this call used the main boss slot (boss, or a mini boss standing in for it)
+    private boolean handleBossSpawns() {
+        boolean mainSlot = false;
         // Boss every 60 seconds – only if previous mini boss was killed.
         // Checked BEFORE the mini boss so that a boss takes the place of the
         // mini boss due at the same moment (both timers land on multiples of 60s).
@@ -3473,6 +3533,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             nextBossTime += 60f;
             // The boss (or substitute mini boss) uses this 30s slot; next mini boss is 30s later
             nextMiniBossTime = nextBossTime - 30f;
+            mainSlot = true;
         }
 
         // Mini Boss every 30 seconds, unless a boss took its slot above
@@ -3480,6 +3541,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             spawnMiniBoss();
             nextMiniBossTime += 30f;
         }
+        return mainSlot;
     }
 
     // Every 3 minutes: enemy movement speed is halved, and the speed cut is added flat to every
@@ -3925,7 +3987,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
         // In-round MENU button and STAT button (shows how many Stat Codes are held)
         drawHudButton(canvas, hudMenuRect(), "MENU");
-        drawHudButton(canvas, hudStatRect(), "STAT " + statCodes);
+        drawHudButton(canvas, hudStatRect(), "STAT " + statCodes + (statAutoSelect ? " AUTO" : ""));
         drawHudButton(canvas, hudShopRect(), "SHOP");
         drawBagButton(canvas);
 
@@ -3993,7 +4055,6 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                     + runStatEffect(stat, runStatStacks[stat] + 1), r[0] + 30f, r[1] + 92f, smallText);
         }
 
-        drawButton(canvas, statAutoRect(), "AUTO STAT: " + (statAutoSelect ? "ON" : "OFF"));
         drawButton(canvas, statCloseRect(), "CLOSE");
     }
 
