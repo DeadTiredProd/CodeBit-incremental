@@ -116,8 +116,8 @@ Stat Codes and run stat boosts are lost when you die.
 
 | Synergy   | Pair              | Effect |
 |-----------|-------------------|--------|
-| Ricochet  | Bounce + Pierce   | After a shot pierces an enemy, it bounces off that enemy (uses one bounce) |
-| Crossfire | Bounce + Splitter | Each extra splitter stream gets +1 bounce |
+| Ricochet  | Bounce + Pierce   | A bounce clears the shot's memory, so it can hit enemies it already passed |
+| Crossfire | Bounce + Splitter | Each extra splitter stream gets +1 bounce. A shot bounces off an enemy it hits instead of stopping (uses one bounce) |
 | Barrage   | Pierce + Splitter | When a shot pierces an enemy, it splits in two. The copy turns slightly away and cannot split again |
 
 ## Consumables (bought in the round)

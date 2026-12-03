@@ -1828,11 +1828,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                         rotateVelocity(copy, random.nextBoolean() ? BARRAGE_SPREAD : -BARRAGE_SPREAD);
                         spawnedShots.add(copy);
                     }
-                    // Ricochet (Bounce + Pierce): after piercing an enemy, the shot bounces off it
-                    if (legendaryStacks[LEG_BOUNCE] > 0 && legendaryStacks[LEG_PIERCE] > 0 && p.bouncesLeft > 0) {
-                        bounceOffEnemy(p, hit);
-                        p.bouncesLeft--;
-                    }
+                } else if (legendaryStacks[LEG_BOUNCE] > 0 && legendaryStacks[LEG_SPLITTER] > 0 && p.bouncesLeft > 0) {
+                    // Crossfire (Bounce + Splitter): the shot bounces off the enemy it hit instead of stopping
+                    bounceOffEnemy(p, hit);
+                    p.bouncesLeft--;
                 } else {
                     projIt.remove();
                 }
@@ -1844,6 +1843,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             } else if (p.bouncesLeft > 0 && bounceOffEdge(p)) {
                 // Bounce: reflected back onto the screen, costs one bounce stack
                 p.bouncesLeft--;
+                // Ricochet (Bounce + Pierce): a bounce clears the shot's memory, so it can hit enemies again
+                if (legendaryStacks[LEG_BOUNCE] > 0 && legendaryStacks[LEG_PIERCE] > 0) p.struck.clear();
             } else if (p.x < worldLeft() - 50 || p.x > worldRight() + 50 || p.y < worldTop() - 50 || p.y > worldBottom() + 50) {
                 projIt.remove();
             }
@@ -1851,7 +1852,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         projectiles.addAll(spawnedShots);
     }
 
-    // Reflects a shot off the enemy it just pierced. The normal runs from the enemy's centre out to the shot.
+    // Reflects a shot off an enemy it just hit. The normal runs from the enemy's centre out to the shot.
     private void bounceOffEnemy(Projectile p, Enemy e) {
         float nx = p.x - e.x;
         float ny = p.y - e.y;
