@@ -163,7 +163,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final String RESET_WARNING_TEXT =
             "This resets your account to as if it was a fresh install.\n"
             + "All progress will be reset.\n"
-            + "All Code Bits will be set to 0.\n"
+            + "All Code Bits will be set to 100, as for a new account.\n"
             + "All upgrades will be reset, and Code Bits spent on them will not be refunded.\n"
             + "All cosmetics will relock.\n"
             + "All high scores will be erased.\n"
@@ -1138,6 +1138,11 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             resetArmed = false;
             return;
         }
+        if (inside(unlockAllRect(), x, y)) {
+            unlockAllStats();
+            resetArmed = false;
+            return;
+        }
         if (inside(characterResetRect(), x, y)) {
             if (resetArmed) {
                 resetStats();
@@ -1155,7 +1160,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             unlockAllStats();
             return;
         }
-        if (inside(shopFooterRect(), x, y)) {
+        if (inside(deathMenuRect(), x, y)) {
+            goToMainMenuFromDeath();
+        } else if (inside(deathStartRect(), x, y)) {
             showUpgradeScreen = false;
             restartRun();
         }
@@ -1333,7 +1340,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private float[] listViewportRect() {
         float[] p = shopPanelRect();
         // The death shop has an UNLOCK ALL bar above the list
-        float bar = showUpgradeScreen ? SHOP_UNLOCK_BAR_H : 0f;
+        boolean barShown = showUpgradeScreen || (showMenu && showCharacter);   // death shop and character menu
+        float bar = barShown ? SHOP_UNLOCK_BAR_H : 0f;
         return new float[]{p[0] + 10f, p[1] + SHOP_HEADER_H + bar, p[2] - 10f, p[3] - SHOP_FOOTER_H};
     }
 
@@ -4727,7 +4735,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     }
 
     // Puts the account back to a fresh install: every saved value is cleared, then the defaults are loaded.
-    // Code Bits are then set to 0 (the warning says so). The device settings are cleared too.
+    // Code Bits are then set to 100, like a new account. The device settings are cleared too.
     private void resetAllProgress() {
         roundActive = false;
         isGameOver = false;
@@ -4749,7 +4757,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         clearSavedRun();
         getContext().getSharedPreferences("codebits_save", Context.MODE_PRIVATE).edit().clear().apply();
         loadUpgrades();   // now every value is its default
-        codeBits = 0;
+        codeBits = 100;   // a new account starts with 100 Code Bits, as on a fresh install
         saveUpgrades();
         showBanner("Account reset");
     }
@@ -4860,6 +4868,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         drawCenteredText(canvas, "Code Bits: " + codeBits + "   Stat Codes: " + statCodes, top + 115f, textPaint);
         textPaint.setTextSize(42f);
 
+        drawButton(canvas, unlockAllRect(), allStatsMaxed() ? "ALL STATS MAXED"
+                : "UNLOCK ALL: " + formatNumber(unlockAllStatsCost()));
         drawUpgradeList(canvas);
 
         drawButton(canvas, shopFooterRect(), resetArmed ? "TAP AGAIN TO RESET" : "RESET STATS");
@@ -4888,7 +4898,31 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         }
 
         drawDeathPips(canvas);
-        drawPrimaryButton(canvas, shopFooterRect(), "START NEXT RUN");
+        drawButtonFace(canvas, deathMenuRect(), "MAIN MENU", false, 0.8f);
+        drawButtonFace(canvas, deathStartRect(), "START NEXT RUN", true, 0.8f);
+    }
+
+    // Footer of the death screen: MAIN MENU on the left, START NEXT RUN on the right
+    private float[] deathMenuRect() {
+        float[] p = shopPanelRect();
+        float mid = (p[0] + p[2]) / 2f;
+        return new float[]{p[0] + 30f, p[3] - 150f, mid - 10f, p[3] - 30f};
+    }
+
+    private float[] deathStartRect() {
+        float[] p = shopPanelRect();
+        float mid = (p[0] + p[2]) / 2f;
+        return new float[]{mid + 10f, p[3] - 150f, p[2] - 30f, p[3] - 30f};
+    }
+
+    // Back to the main menu from the death screen. The run is already over, so START GAME starts a new one.
+    private void goToMainMenuFromDeath() {
+        showUpgradeScreen = false;
+        isGameOver = false;
+        deathPage = 0;
+        listScroll = 0f;
+        resetArmed = false;
+        showMenu = true;
     }
 
     // Page 2 of the death screen: the run stats captured when the round ended
@@ -4968,7 +5002,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             case 5: return "SHIELD REGEN";
             case 6: return "REGEN DELAY";
             case 7: return "HEALTH REGEN";
-            case 8: return "MOVEMENT SPEED";
+            case 8: return "TURN SPEED";
             case 9: return "GREED";
             case 10: return "CRIT CHANCE";
             case 11: return "CRIT DAMAGE";
@@ -4982,8 +5016,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             case ROW_DODGE: return "DODGE";
             case ROW_STAMINA: return "STAMINA";
             case ROW_DODGE_COST: return "DODGE COST";
-            case AUTO_UNLOCK_ROW: return "AUTO PLACED";
-            case AUTO_HOLD_ROW: return "AUTO PLACED SLOTS";
+            case AUTO_UNLOCK_ROW: return "AUTO PLACER";
+            case AUTO_HOLD_ROW: return "AUTO PLACER SLOTS";
             default: return "";
         }
     }
@@ -5012,7 +5046,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             case ROW_DODGE: return String.format(Locale.US, "Chance: %d%%", Math.round(dodgeChance() * 100f));
             case ROW_STAMINA: return "Max stamina: " + String.format(Locale.US, "%.0f", STAMINA_BASE * Math.pow(STAMINA_GROWTH, staminaLevel));
             case ROW_DODGE_COST: return "Dodge costs " + (int) dodgeCost();
-            case AUTO_UNLOCK_ROW: return "Unlocks Auto Placed in the run shop";
+            case AUTO_UNLOCK_ROW: return "Unlocks Auto Placer in the run shop";
             case AUTO_HOLD_ROW: return "Holds " + consumableHoldMax(CONS_AUTO);
             default: return "";
         }

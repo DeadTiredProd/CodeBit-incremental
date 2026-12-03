@@ -139,7 +139,7 @@ Kills from consumables give the same rewards as a shot kill.
 
 **Dodge:** a contact hit can be dodged. Dodge chance comes from the Dodge upgrade (5% per level, max 50%) plus the Dodge stat code. Each Dodge stat code adds less than the one before, and the stat code's total approaches 49% without reaching it, so dodge chance never reaches 100%. A dodge needs at least the dodge cost in stamina, and it costs that much stamina when it succeeds. The enemy still disappears.
 
-**UNLOCK ALL** (UPGRADE SHOP, after death) buys everything it can: the Damage Multiplier unlock, the Auto Placed unlock, and every missing level of the character stats (Health through Crit Damage, plus Dodge, Stamina and Dodge Cost), the consumable power and hold upgrades, Field Slots and the Auto Placed inventory. It costs the total of everything bought. Nothing already unlocked or maxed out is charged.
+**UNLOCK ALL** (UPGRADE SHOP after death, and CHARACTER in the main menu) buys everything it can: the Damage Multiplier unlock, the Auto Placed unlock, and every missing level of the character stats (Health through Crit Damage, plus Dodge, Stamina and Dodge Cost), the consumable power and hold upgrades, Field Slots and the Auto Placed inventory. It costs the total of everything bought. Nothing already unlocked or maxed out is charged.
 
 **Consumable upgrades** (UPGRADE SHOP, after death). Each row goes up to level 10. Costs rise with each level (400 Code Bits, then x1.6 per level).
 
@@ -192,14 +192,14 @@ Non-circle player shapes turn to face your aim. **SETTINGS > COSMETIC AIM SPIN**
 ## Controls
 
 - Fully automatic combat
-- **SETTINGS > RESET ACCOUNT:** resets the account to as if it was a fresh install. A warning comes first, and nothing is reset until you tap **YES, RESET EVERYTHING**. It sets Code Bits to 0, resets all upgrades (spent Code Bits are not refunded), relocks all cosmetics, erases high scores, and clears the saved run and device settings.
+- **SETTINGS > RESET ACCOUNT:** resets the account to as if it was a fresh install. A warning comes first, and nothing is reset until you tap **YES, RESET EVERYTHING**. It sets Code Bits to 100 (a new account's starting balance), resets all upgrades (spent Code Bits are not refunded), relocks all cosmetics, erases high scores, and clears the saved run and device settings.
 - **SETTINGS > HUD SIZE:** SMALL, DEFAULT (the original size) or LARGE. Text and buttons scale separately.
 - **PAUSE > NEW RUN:** ends the current run now. It takes you to the end-of-round screen with that run's stats, the same as a death.
 - **FIRE:** hold to shoot. Tap to turn **AUTO** on or off. AUTO keeps firing after you let go, and stays on when a menu is open.
 - **STAT:** spend a Stat Code on a random stat (3 offers)
 - **SHOP:** buy consumables (the round pauses while open)
 - **Bag:** open or close the inventory. Drag items onto the field to place them
-- After death → upgrade shop. Swipe left for the **RUN STATS** page (time survived, kills and kills per minute, kills by type, exploders, boss kills, damage dealt and taken, biggest hit, crit hits, dodges, Code Bits earned, stat upgrades, legendaries, consumables placed, enemy speed and arena zoom). Swipe right to go back. The pips at the bottom show the current page
+- After death → upgrade shop. **MAIN MENU** on the left of the footer goes back to the main menu; **START NEXT RUN** on the right starts a new run. Swipe left for the **RUN STATS** page (time survived, kills and kills per minute, kills by type, exploders, boss kills, damage dealt and taken, biggest hit, crit hits, dodges, Code Bits earned, stat upgrades, legendaries, consumables placed, enemy speed and arena zoom). Swipe right to go back. The pips at the bottom show the current page
 - Tap upgrades to spend Code Bits
 - Drag inside the shop border to scroll the upgrade list
 - Tap an upgrade to buy it once. Hold it to keep buying
