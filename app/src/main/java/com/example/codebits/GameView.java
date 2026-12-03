@@ -17,9 +17,11 @@ import android.view.SurfaceView;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Random;
 
 import org.json.JSONArray;
@@ -172,7 +174,6 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     // Menu palette: deep blue base with warm amber for titles, borders and main actions.
     // Amber and blue sit opposite each other on the colour wheel, so accents stand out on the blue.
-    private static final int COLOR_BG = 0xFF0B1A2E;             // screen background
     private static final int COLOR_PANEL = 0xFF13294B;           // shop and stats panels
     private static final int COLOR_BUTTON = 0xFF1F4E8C;          // secondary button
     private static final int COLOR_BUTTON_PRESSED = 0xFF3A6FB8;  // secondary button while touched
@@ -223,7 +224,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     public float maxStamina = 100f;
     private int hudSizeIndex = 1;          // 0 small, 1 default, 2 large (SETTINGS > HUD SIZE)
     private float enemyHueShift = 0f;      // current palette shift for regular enemies, eases toward the stage
-    private final List<float[]> explodeZones = new ArrayList<>();   // {x, y, timeLeft} from exploding enemies                          // consumables active on the field at once
+    private final List<float[]> explodeZones = new ArrayList<>();   // {x, y, timeLeft} from exploding enemies
     public long codeBits = 0;               // long: an int wraps negative past about 2.1 billion
     public int statCodes = 0;               // dropped by Mini-Bosses; spent on run stat upgrades, cleared on death
     private long codeBitsSpent = 0;         // lifetime spend on upgrades, refunded on reset
@@ -269,7 +270,6 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private boolean paused = false;             // in-round pause menu
     private boolean roundActive = false;        // a round is in progress and not yet recorded
     private boolean vibrationEnabled = true;
-    private long lastVibrateTime = 0L;
     private final Vibrator vibrator;
 
     // Per-round tracking
@@ -1059,6 +1059,14 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private float[] settingsResetRect()   { return menuButtonRect(settingsTop() + 600f); }
     private float[] settingsUpdateRect()  { return menuButtonRect(settingsTop() + 750f); }
     private float[] settingsBackRect()    { return menuButtonRect(settingsTop() + 1150f); }
+
+    // Every settings button, for the tap highlight (the slider is excluded: it reacts to drags)
+    private boolean tappedSettingsButton(float x, float y) {
+        return inside(settingsResetRect(), x, y) || inside(settingsToggleRect(), x, y)
+                || inside(settingsReplayRect(), x, y) || inside(settingsHudSizeRect(), x, y)
+                || inside(settingsRotateRect(), x, y) || inside(settingsUpdateRect(), x, y)
+                || inside(settingsBackRect(), x, y);
+    }
     // Reset warning: CONFIRM and CANCEL, drawn below the warning text
     private float[] resetConfirmRect()    { return wideButtonRect(getHeight() * 0.70f); }
     private float[] resetCancelRect()     { return wideButtonRect(getHeight() * 0.70f + 150f); }
@@ -1312,6 +1320,13 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     // ----- Game speed slider: five notches, step -2..2, speed = 3^(step/2) -> 0.33x .. 3x -----
     private float[] gameSpeedSliderRect() { return menuButtonRect(settingsTop() + 900f); }
+    private final Paint sliderTrackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint sliderKnobPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    {
+        sliderTrackPaint.setColor(0xFF5A6B80);
+        sliderTrackPaint.setStrokeWidth(8f);
+        sliderKnobPaint.setColor(0xFFFFFFFF);
+    }
 
     private float gameSpeedMultiplier() {
         return (float) Math.pow(3.0, gameSpeedStep / 2.0);
@@ -1402,9 +1417,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private boolean tappedButton(float x, float y) {
         if (showMenu) {
             if (showSettings) {
-                return inside(settingsToggleRect(), x, y) || inside(settingsReplayRect(), x, y)
-                        || inside(settingsRotateRect(), x, y)
-                        || inside(settingsUpdateRect(), x, y) || inside(settingsBackRect(), x, y);
+                return tappedSettingsButton(x, y);
             }
             if (showStats) {
                 return inside(statsBackRect(), x, y);
@@ -1424,9 +1437,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         }
         if (paused) {
             if (showSettings) {
-                return inside(settingsToggleRect(), x, y) || inside(settingsReplayRect(), x, y)
-                        || inside(settingsRotateRect(), x, y)
-                        || inside(settingsUpdateRect(), x, y) || inside(settingsBackRect(), x, y);
+                return tappedSettingsButton(x, y);
             }
             return inside(pauseResumeRect(), x, y) || inside(pauseSettingsRect(), x, y)
                     || inside(pauseMainMenuRect(), x, y) || inside(pauseNewRunRect(), x, y);
@@ -1442,18 +1453,6 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             vibrator.vibrate(VibrationEffect.createOneShot(12L, 40));
         } else {
             vibrator.vibrate(12L);
-        }
-    }
-
-    private void vibrateOnShot(long now) {
-        if (!vibrationEnabled || vibrator == null || !vibrator.hasVibrator()) return;
-        // Shots can fire many times a second - throttle so it stays a gentle tap, not a buzz
-        if (now - lastVibrateTime < 150L) return;
-        lastVibrateTime = now;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            vibrator.vibrate(VibrationEffect.createOneShot(15L, 60));
-        } else {
-            vibrator.vibrate(15L);
         }
     }
 
@@ -1852,7 +1851,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         updateShopRepeat();
         updateStatHold();
         if (bannerTimer > 0f) bannerTimer -= deltaTime;   // counts down in the shop too, so the banner shows above it
-        if (showMenu || isGameOver || showUpgradeScreen || paused || tutorialActive || statMenuOpen || shopOpen) return;
+        if (!roundActive()) return;
 
         deltaTime *= gameSpeedMultiplier();   // settings slider: everything in the round runs on this clock
         gameTime += deltaTime;
@@ -1919,13 +1918,13 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         if (random.nextFloat() < spawnRate * deltaTime) {
             float roll = random.nextFloat();
             if (roll < 0.15f) {
-                spawnTankEnemy(enemySpeed, enemyHealth);
+                spawnEnemy(Enemy.TYPE_TANK, enemySpeed, enemyHealth);
             } else if (roll < 0.35f) {
-                spawnRunnerEnemy(enemySpeed, enemyHealth);
+                spawnEnemy(Enemy.TYPE_RUNNER, enemySpeed, enemyHealth);
             } else if (roll < 0.35f + EXPLODER_SPAWN_CHANCE) {
-                spawnExploderEnemy(enemySpeed, enemyHealth);
+                spawnEnemy(Enemy.TYPE_EXPLODER, enemySpeed, enemyHealth);
             } else {
-                spawnNormalEnemy(enemySpeed, enemyHealth);
+                spawnEnemy(Enemy.TYPE_NORMAL, enemySpeed, enemyHealth);
             }
         }
         // Horde buff: enemies spawned after N hordes get x2^N strength (health and contact damage), compounding.
@@ -3561,43 +3560,24 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         }
     }
 
-    private void spawnNormalEnemy(float speed, float health) {
+    // One spawn path for the regular enemy types. Per type: {radius, speed x, health x, contact damage x, reward x}.
+    //   Normal: plain.  Tank: large and slow, 3x health, half speed, half contact damage, double reward.
+    //   Exploder: small and round, 1.1x speed, 0.7x health, 1.5x reward (bursts into a speed zone when killed).
+    //   Runner: small and fast, 1.9x speed, half health, double contact damage.
+    private void spawnEnemy(int type, float speed, float health) {
+        float radius, speedMul, hpMul, dmgMul, rewardMul;
+        switch (type) {
+            case Enemy.TYPE_TANK:     radius = 44f; speedMul = 0.5f; hpMul = 3f;   dmgMul = 0.5f; rewardMul = 2f;   break;
+            case Enemy.TYPE_EXPLODER: radius = 22f; speedMul = 1.1f; hpMul = 0.7f; dmgMul = 1f;   rewardMul = 1.5f; break;
+            case Enemy.TYPE_RUNNER:   radius = 18f; speedMul = 1.9f; hpMul = 0.5f; dmgMul = 2f;   rewardMul = 1f;   break;
+            default:                  radius = 28f; speedMul = 1f;   hpMul = 1f;   dmgMul = 1f;   rewardMul = 1f;   break;
+        }
         float m = enemyMultiplier();
         float[] pos = randomEdgePosition();
-        float damage = (8f + gameTime * 0.4f) * m + enemyFlatBonus;
-        int reward = Math.round((3 + (int) (gameTime / 15)) * m + enemyFlatBonus);
-        float hp = health * m + enemyFlatBonus;
-        enemies.add(new Enemy(pos[0], pos[1], 28f, speed * m * enemySpeedScale, hp, hp, damage, reward, Enemy.TYPE_NORMAL));
-    }
-
-    // Large and slow: 3x health, half speed, half contact damage, double reward
-    private void spawnTankEnemy(float speed, float health) {
-        float m = enemyMultiplier();
-        float[] pos = randomEdgePosition();
-        float damage = (8f + gameTime * 0.4f) * 0.5f * m + enemyFlatBonus;
-        int reward = Math.round(2 * (3 + (int) (gameTime / 15)) * m + enemyFlatBonus);
-        float hp = health * 3f * m + enemyFlatBonus;
-        enemies.add(new Enemy(pos[0], pos[1], 44f, speed * 0.5f * m * enemySpeedScale, hp, hp, damage, reward, Enemy.TYPE_TANK));
-    }
-
-    // Small and fast: half health, 1.9x speed, double contact damage
-    // Small and round: 1.1x speed, 0.7x health, 1.5x reward. Bursts into a speed zone when killed.
-    private void spawnExploderEnemy(float speed, float health) {
-        float m = enemyMultiplier();
-        float[] pos = randomEdgePosition();
-        float damage = (8f + gameTime * 0.4f) * m + enemyFlatBonus;
-        int reward = Math.round(1.5f * (3 + (int) (gameTime / 15)) * m + enemyFlatBonus);
-        float hp = health * 0.7f * m + enemyFlatBonus;
-        enemies.add(new Enemy(pos[0], pos[1], 22f, speed * 1.1f * m * enemySpeedScale, hp, hp, damage, reward, Enemy.TYPE_EXPLODER));
-    }
-
-    private void spawnRunnerEnemy(float speed, float health) {
-        float m = enemyMultiplier();
-        float[] pos = randomEdgePosition();
-        float damage = (8f + gameTime * 0.4f) * 2f * m + enemyFlatBonus;
-        int reward = Math.round((3 + (int) (gameTime / 15)) * m + enemyFlatBonus);
-        float hp = health * 0.5f * m + enemyFlatBonus;
-        enemies.add(new Enemy(pos[0], pos[1], 18f, speed * 1.9f * m * enemySpeedScale, hp, hp, damage, reward, Enemy.TYPE_RUNNER));
+        float damage = (8f + gameTime * 0.4f) * dmgMul * m + enemyFlatBonus;
+        int reward = Math.round(rewardMul * (3 + (int) (gameTime / 15)) * m + enemyFlatBonus);
+        float hp = health * hpMul * m + enemyFlatBonus;
+        enemies.add(new Enemy(pos[0], pos[1], radius, speed * speedMul * m * enemySpeedScale, hp, hp, damage, reward, type));
     }
 
     private void spawnMiniBoss() {
@@ -4092,12 +4072,13 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         canvas.drawText(text, (getWidth() - paint.measureText(text)) / 2f, y, paint);
     }
 
+    // One shared paint: every caller uses the result immediately, so it is reconfigured per call instead of reallocated each frame
+    private final Paint titlePaintShared = new Paint(Paint.ANTI_ALIAS_FLAG);
     private Paint titlePaint(float size) {
-        Paint title = new Paint(Paint.ANTI_ALIAS_FLAG);
-        title.setColor(COLOR_ACCENT);
-        title.setTextSize(size);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        return title;
+        titlePaintShared.setColor(COLOR_ACCENT);
+        titlePaintShared.setTextSize(size);
+        titlePaintShared.setTypeface(Typeface.DEFAULT_BOLD);
+        return titlePaintShared;
     }
 
     private void drawMenu(Canvas canvas) {
@@ -4216,18 +4197,20 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     // The player's body in the chosen shape and colour. Non-circle shapes turn to face the aim when that setting is on.
     private void drawPlayerBody(Canvas canvas, float x, float y, float r) {
         boolean spin = rotateCosmeticsWithAim && shapeChoice != PLAYER_SHAPE_CIRCLE;
+        // The outline is drawn at the origin and moved into place, so it can be cached. Rotation happens about the same centre.
+        canvas.save();
+        canvas.translate(x, y);
         if (spin) {
-            canvas.save();
             // Shapes point their top along -90 degrees, so 90 is added to turn that top toward the aim
-            canvas.rotate((float) Math.toDegrees(aimAngle) + 90f, x, y);
+            canvas.rotate((float) Math.toDegrees(aimAngle) + 90f);
         }
+        Path body = shapeOutline(shapeChoice, r);
         if (shapeChoice == PLAYER_SHAPE_SPIRAL) {
             playerStrokePaint.setStyle(Paint.Style.STROKE);
             playerStrokePaint.setStrokeWidth(r * SPIRAL_LINE);
             playerStrokePaint.setStrokeCap(Paint.Cap.ROUND);
-            canvas.drawPath(shapePath(shapeChoice, x, y, r), playerStrokePaint);
+            canvas.drawPath(body, playerStrokePaint);
         } else {
-            Path body = shapePath(shapeChoice, x, y, r);
             canvas.drawPath(body, playerPaint);
             if (colorChoice == PLAYER_COLOR_BLACK) {
                 playerOutlinePaint.setStyle(Paint.Style.STROKE);
@@ -4236,7 +4219,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 canvas.drawPath(body, playerOutlinePaint);
             }
         }
-        if (spin) canvas.restore();
+        canvas.restore();
     }
 
     // An enemy's body in its type's shape. Circles keep the original drawing path.
@@ -4249,10 +4232,29 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             enemyStrokePaint.setStrokeWidth(e.radius * SPIRAL_LINE);
             enemyStrokePaint.setStrokeCap(Paint.Cap.ROUND);
             enemyStrokePaint.setColor(paint.getColor());
-            canvas.drawPath(shapePath(shape, e.x, e.y, e.radius), enemyStrokePaint);
+            canvas.save();
+            canvas.translate(e.x, e.y);
+            canvas.drawPath(shapeOutline(shape, e.radius), enemyStrokePaint);
+            canvas.restore();
         } else {
-            canvas.drawPath(shapePath(shape, e.x, e.y, e.radius), paint);
+            canvas.save();
+            canvas.translate(e.x, e.y);
+            canvas.drawPath(shapeOutline(shape, e.radius), paint);
+            canvas.restore();
         }
+    }
+
+    // Outlines are built once per shape and radius at the origin. Radii vary a little (boss sizes), so the cache is bounded.
+    private final Map<Long, Path> shapeCache = new HashMap<>();
+    private Path shapeOutline(int shape, float r) {
+        long key = ((long) shape << 32) | (Float.floatToIntBits(r) & 0xFFFFFFFFL);
+        Path p = shapeCache.get(key);
+        if (p == null) {
+            if (shapeCache.size() > 64) shapeCache.clear();
+            p = shapePath(shape, 0f, 0f, r);
+            shapeCache.put(key, p);
+        }
+        return p;
     }
 
     private void applyBackgroundColor() {
@@ -4914,17 +4916,12 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         float sx0 = sr[0] + 60f, sx1 = sr[2] - 60f, trackY = sr[1] + 90f;
         smallText.setTextSize(34f);
         drawCenteredText(canvas, gameSpeedLabel(), sr[1] + 36f, smallText);
-        Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        trackPaint.setColor(0xFF5A6B80);
-        trackPaint.setStrokeWidth(8f);
-        canvas.drawLine(sx0, trackY, sx1, trackY, trackPaint);
+        canvas.drawLine(sx0, trackY, sx1, trackY, sliderTrackPaint);
         for (int i = 0; i <= 4; i++) {
             float nx = sx0 + (sx1 - sx0) * i / 4f;
-            canvas.drawLine(nx, trackY - 18f, nx, trackY + 18f, trackPaint);
+            canvas.drawLine(nx, trackY - 18f, nx, trackY + 18f, sliderTrackPaint);
         }
-        Paint knobPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        knobPaint.setColor(0xFFFFFFFF);
-        canvas.drawCircle(sx0 + (sx1 - sx0) * (gameSpeedStep + 2) / 4f, trackY, 22f, knobPaint);
+        canvas.drawCircle(sx0 + (sx1 - sx0) * (gameSpeedStep + 2) / 4f, trackY, 22f, sliderKnobPaint);
 
         drawButton(canvas, settingsBackRect(), "BACK");
     }
