@@ -2425,8 +2425,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final int WALL_KILLS_PER_LEVEL = 2;    // each Spiked Wall power level adds this many kills
     private static final float BOUNCE_JITTER = 0.35f;     // radians (about 20 degrees) either way, on each bounce
     // Enemy movement: base speed, plus this much more per second of the round
-    private static final float ENEMY_BASE_SPEED = 64f;
-    private static final float ENEMY_SPEED_PER_SEC = 8f;
+    private static final float ENEMY_BASE_SPEED = 60f;
+    private static final float ENEMY_SPEED_PER_SEC = 7.5f;
     // Dodge from the Dodge stat code: diminishing returns, approaching this cap but never reaching it
     private static final float STAT_DODGE_CAP = 0.49f;
     // Cosmetics: the shop costs 10 billion to unlock, each shape and colour 1 billion
