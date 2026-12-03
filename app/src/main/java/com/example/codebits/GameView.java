@@ -88,6 +88,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final int AUTO_UNLOCK_ROW = 23;      // one-time unlock of the Auto Placed consumable
     private static final int AUTO_HOLD_ROW = 24;        // Auto Placed inventory size, levels 0-3
     private static final int MULTIPLIER_ROW = 12;
+    // Character stats for UNLOCK ALL: health through crit damage, then dodge, stamina and dodge cost
+    private static final int[] STAT_UPGRADE_ROWS = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 20, 21, 22};
     private static final int ROW_DODGE = 20;
     private static final int ROW_STAMINA = 21;
     private static final int ROW_DODGE_COST = 22;
@@ -1148,7 +1150,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     private void handleDeathShopClick(float x, float y) {
         if (deathPage == 0 && inside(unlockAllRect(), x, y)) {
-            if (!allFeaturesUnlocked()) unlockAllFeatures();
+            unlockAllStats();
             return;
         }
         if (inside(shopFooterRect(), x, y)) {
@@ -1339,18 +1341,42 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         return new float[]{SHOP_MARGIN + 30f, top, getWidth() - SHOP_MARGIN - 30f, top + SHOP_UNLOCK_BAR_H - 16f};
     }
 
-    private boolean allFeaturesUnlocked() {
-        return autoPlacedUnlocked && multiplierUnlocked && cosmeticsUnlocked;
+    // Cost of every level still missing from the character stats that are not maxed out yet
+    private long unlockAllStatsCost() {
+        long total = 0;
+        for (int row : STAT_UPGRADE_ROWS) {
+            int maxLevel = maxLevel(row);
+            for (int level = rowLevel(row); level < maxLevel; level++) {
+                total += rowCost(row, level);
+            }
+        }
+        return total;
     }
 
-    // Unlocks the features that normally cost Code Bits to unlock: Auto Placed, the Damage Multiplier and the
-    // cosmetics shop. No Code Bits are spent, and upgrade levels are not changed.
-    private void unlockAllFeatures() {
-        autoPlacedUnlocked = true;
-        multiplierUnlocked = true;
-        cosmeticsUnlocked = true;
+    private boolean allStatsMaxed() {
+        for (int row : STAT_UPGRADE_ROWS) {
+            if (rowLevel(row) < maxLevel(row)) return false;
+        }
+        return true;
+    }
+
+    // Buys every missing level of the character stats, for the total from unlockAllStatsCost().
+    // Only stats are included: not the Damage Multiplier, consumables, field slots or Auto Placed.
+    private void unlockAllStats() {
+        long cost = unlockAllStatsCost();
+        if (cost <= 0) return;
+        if (codeBits < cost) {
+            showBanner("Need " + formatNumber(cost) + " Code Bits");
+            return;
+        }
+        codeBits -= cost;
+        codeBitsSpent += cost;
+        for (int row : STAT_UPGRADE_ROWS) {
+            while (rowLevel(row) < maxLevel(row)) rowLevelUp(row);
+        }
+        applyUpgrades();
         buttonClickVibe();
-        showBanner("All features unlocked");
+        showBanner("All stats unlocked");
         saveUpgrades();
     }
 
@@ -4846,7 +4872,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             smallText.setTextSize(28f);
             drawCenteredText(canvas, "Last round kills: " + roundKills + "   Best: " + highscore, top + 160f, smallText);
             textPaint.setTextSize(42f);
-            drawButton(canvas, unlockAllRect(), allFeaturesUnlocked() ? "ALL UNLOCKED" : "UNLOCK ALL");
+            drawButton(canvas, unlockAllRect(), allStatsMaxed() ? "ALL STATS MAXED"
+                    : "UNLOCK ALL: " + formatNumber(unlockAllStatsCost()));
             drawUpgradeList(canvas);
         } else {
             drawDeathStats(canvas, top);

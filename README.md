@@ -139,7 +139,7 @@ Kills from consumables give the same rewards as a shot kill.
 
 **Dodge:** a contact hit can be dodged. Dodge chance comes from the Dodge upgrade (5% per level, max 50%) plus the Dodge stat code. Each Dodge stat code adds less than the one before, and the stat code's total approaches 49% without reaching it, so dodge chance never reaches 100%. A dodge needs at least the dodge cost in stamina, and it costs that much stamina when it succeeds. The enemy still disappears.
 
-**UNLOCK ALL** (UPGRADE SHOP, after death) unlocks Auto Placed, the Damage Multiplier and the cosmetics shop at no cost. Upgrade levels are not changed.
+**UNLOCK ALL** (UPGRADE SHOP, after death) buys every missing level of the character stats (Health through Crit Damage, plus Dodge, Stamina and Dodge Cost) that are not maxed out. It costs the total of those levels. It does not buy the Damage Multiplier, consumable upgrades, field slots or Auto Placed.
 
 **Consumable upgrades** (UPGRADE SHOP, after death). Each row goes up to level 10. Costs rise with each level (400 Code Bits, then x1.6 per level).
 
