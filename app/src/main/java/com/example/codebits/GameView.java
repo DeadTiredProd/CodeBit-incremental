@@ -1886,7 +1886,6 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 po.put("dmgMult", p.dmgMult);
                 po.put("chainJumps", p.chainJumps);
                 po.put("stored", p.stored);
-                po.put("storedCount", p.storedCount);
                 po.put("fed", p.fed);
                 po.put("childIndex", placedItems.indexOf(p.child));   // -1 when there is no child
                 placed.put(po);
@@ -1997,7 +1996,6 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                     p.dmgMult = (float) po.optDouble("dmgMult", 1.0);
                     p.chainJumps = po.optInt("chainJumps", 0);
                     p.stored = po.optInt("stored", -1);
-                    p.storedCount = po.optInt("storedCount", 0);
                     p.fed = po.optBoolean("fed", false);
                     placedItems.add(p);
                 }
@@ -2273,7 +2271,6 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         // Auto Placed only: the tower type it holds, how many it holds, whether it has been fed,
         // and the tower it placed last (re-placed when that one decays)
         int stored = -1;
-        int storedCount = 0;
         boolean fed = false;
         Placed child;
 
@@ -2492,41 +2489,47 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         return p;
     }
 
-    // Auto placer, once per frame. While its last tower is up it waits. When that tower is gone it places the
-    // next stored one. If it has nothing stored at that moment, it decays. Before it is ever fed, it decays on its timer.
+    // Auto placer, once per frame. While the tower it placed last is still on the field, it waits.
+    // When that tower is gone it pulls the next one from the inventory slot of its type. If that slot is
+    // empty, the placer removes itself. An unfed placer has no type yet and removes itself when its timer runs out.
     private void updateAutoPlacer(Placed a, float dt) {
         if (a.child != null && placedItems.contains(a.child)) return;
         a.child = null;
-        if (a.storedCount > 0) {
-            a.storedCount--;
+        if (!a.fed) {
+            a.timeLeft -= dt;
+            if (a.timeLeft <= 0f) placedItems.remove(a);
+            return;
+        }
+        if (consumableInventory[a.stored] > 0) {
+            consumableInventory[a.stored]--;
             Placed tower = makePlaced(a.stored, a.x, a.y);
             placedItems.add(tower);
             a.child = tower;
             roundConsumablesPlaced++;
             return;
         }
-        if (a.fed) {
-            placedItems.remove(a);
-            showBanner("Auto Placed ran out of " + CONS_NAMES[a.stored]);
-            return;
-        }
-        a.timeLeft -= dt;
-        if (a.timeLeft <= 0f) placedItems.remove(a);
+        // Nothing left of this type in the inventory: the placer destroys itself
+        placedItems.remove(a);
+        showBanner("Auto Placed ran out of " + CONS_NAMES[a.stored]);
     }
 
-    // Drops a tower from the inventory onto an Auto Placed: it is consumed and stored for re-placing.
-    // An auto placer holds one tower type at a time.
+    // Drops a tower from the inventory onto an Auto Placed. The tower is consumed: the placer takes its type,
+    // and that tower goes straight down as the placer's first tower. Replacements come from the inventory.
+    // An auto placer is bound to one tower type for its life, so later drops are refused.
     private void feedAutoPlacer(Placed a, int type) {
-        if (consumableInventory[type] <= 0) return;
-        if (a.storedCount > 0 && a.stored != type) {
-            showBanner("Auto Placed is holding " + CONS_NAMES[a.stored]);
+        if (a.fed) {
+            showBanner("Auto Placed already uses " + CONS_NAMES[a.stored]);
             return;
         }
+        if (consumableInventory[type] <= 0) return;
         consumableInventory[type]--;
         a.stored = type;
-        a.storedCount++;
         a.fed = true;
-        showBanner("Auto Placed stores " + a.storedCount + " " + CONS_NAMES[type]);
+        Placed tower = makePlaced(type, a.x, a.y);
+        placedItems.add(tower);
+        a.child = tower;
+        roundConsumablesPlaced++;
+        showBanner("Auto Placed takes " + CONS_NAMES[type] + " from your inventory");
         saveRun();
     }
 
@@ -2827,7 +2830,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 towerPaint.setColor(0xFF7CB342);
                 canvas.drawCircle(p.x, p.y, 18f, towerPaint);
             } else if (p.type == CONS_AUTO) {
-                // Auto placer: cyan hub, a ring, the stored tower's icon above it and the count
+                // Auto placer: cyan hub, a ring, its tower type's icon above it, and how many are left to re-place
                 towerPaint.setColor(0xFF26C6DA);
                 canvas.drawCircle(p.x, p.y, 20f, towerPaint);
                 lightningPaint.setStyle(Paint.Style.STROKE);
@@ -2837,12 +2840,12 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 canvas.drawCircle(p.x, p.y, 30f, lightningPaint);
                 lightningPaint.setAlpha(255);
                 lightningPaint.setStyle(Paint.Style.FILL);
-                if (p.storedCount > 0 && p.stored >= 0) {
+                if (p.stored >= 0) {
                     drawConsumableIcon(canvas, p.stored, p.x, p.y - 46f, 0.6f);
                 }
                 smallText.setTextSize(26f);
                 smallText.setColor(COLOR_TEXT);
-                String count = "x" + p.storedCount;
+                String count = p.stored >= 0 ? "x" + consumableInventory[p.stored] : "unfed";
                 canvas.drawText(count, p.x - smallText.measureText(count) / 2f, p.y + 52f, smallText);
             } else {
                 wallPaint.setStyle(Paint.Style.STROKE);

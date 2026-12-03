@@ -131,7 +131,7 @@ Tap the **bag** button (top right) to open the inventory. Press an item, drag it
 | Lightning Tower | Zaps the nearest enemy within 280px every 0.8s. The zap chains once to the nearest enemy within 200px. Each zap does 2x your damage. | 5s |
 | Gas Tower       | Damages every enemy within 210px each second, at 0.6x your damage per second. | 5s |
 | Spiked Wall     | A 260px wall across the line from you to where you dropped it. An enemy that touches it dies and counts as a kill. Breaks after 2 kills. | Until broken |
-| Auto Placed     | Drop it on the field to place an auto placer. Drag other towers (Lightning, Gas, Spiked Wall) onto it to store them; each one is consumed. The placer re-places one stored tower each time the last one it placed decays. When it has none left at that moment, it decays. It cannot consume another Auto Placed. An unfed placer decays after 5s. Costs 1,000,000 Code Bits in the run shop. Unlock it in the upgrade shop for 5,000,000 Code Bits. | Per tower |
+| Auto Placed     | Drop it on the field to place an auto placer. Drag a tower (Lightning, Gas, Spiked Wall) from your inventory onto it: that tower is consumed and the placer takes on its type. The placer places one tower of that type right away, and pulls every replacement from your inventory of that type each time the last one it placed decays. When that inventory slot is empty at that moment, the placer decays. It cannot consume another Auto Placed. An unfed placer decays after 5s. Costs 1,000,000 Code Bits in the run shop. Unlock it in the upgrade shop for 5,000,000 Code Bits. | Per tower |
 
 Kills from consumables give the same rewards as a shot kill.
 
