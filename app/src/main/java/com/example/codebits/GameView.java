@@ -381,20 +381,20 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             TGT_MENU};       // menu and runs
     private static final String[] TUTORIAL_BODY = {
             "Survive as long as you can. Enemies walk in from the edges toward your character in the centre. When you die, the upgrade shop opens.",
-            "Your character stays in the centre and turns to face the nearest threat. Enemies hit your shield first, then your health. The shield refills after a few quiet seconds.",
+            "Your character stays in the centre and turns to face the nearest threat. Enemies hit your shield first, then your health. The shield refills after a few quiet seconds. Touch the field to aim: while your finger is down you fire toward that point, and auto-aim returns when you lift it.",
             "Hold FIRE to shoot and let go to stop. Tap FIRE to switch AUTO on or off. AUTO keeps firing when you let go and stays on when a menu is open. The real button is bottom right. Try the sample below.",
             "Enemies drop Code Bits, shown top right. Spend them in the upgrade shop after each death. Hold an upgrade to keep buying it. RESET in CHARACTER refunds everything.",
             "Mini-Bosses come every 30 seconds. Kill one to unlock the next Main Boss, which comes every 60 seconds. The bottom row of the top bar shows the timer and what is alive or coming next.",
-            "Toxic: invulnerable for 3 seconds after it spawns, then throws poison orbs. Healer: never moves, heals enemies in its aura and has triple health. Colossus: its shield regenerates until it breaks.",
-            "When a Main Boss spawns, every regular enemy on screen is cleared with no rewards. Each one cleared adds +1 to Main Boss base health and damage for the run. Mini-Bosses are not cleared.",
-            "Each Mini-Boss your shots kill drops 1 Stat Code. Tap STAT to spend one on 1 of 3 random stats. Each stack adds +25%. Stat codes and stat boosts are lost on death.",
+            "Toxic: invulnerable for 3 seconds after it spawns, then throws poison orbs. Healer: never moves, heals enemies in its aura and has triple health. Colossus: its shield regenerates until it breaks, and it speeds up as its health falls.",
+            "When a Main Boss spawns, every regular enemy on screen is cleared with no rewards. Each one cleared adds +1 to Main Boss base health and damage for the run. Mini-Bosses are not cleared. Every 4 minutes a horde of enemies spawns for 5 seconds right after the Main Boss. Each horde doubles the health and damage of enemies spawned after it, for the rest of the run.",
+            "Each Mini-Boss your shots kill drops 1 Stat Code. Tap STAT to spend one on 1 of 3 random stats. Hold STAT to switch AUTO STAT on or off: while it is on, the button turns amber and each code is spent on a random stat as soon as you earn it. Stat codes and stat boosts are lost on death.",
             "A contact hit can be dodged. Dodge chance comes from the upgrade shop and the Dodge stat. A dodge costs stamina, which refills over time. The enemy still disappears when you dodge it.",
             "Run upgrades are listed above the bottom buttons: legendaries, stat boosts and synergies. Bounce: shots bounce off edges. Pierce: shots pass through enemies. Splitter: extra streams fire around you.",
             "A crit that kills leaves an X where the enemy died: white for crit, yellow for super crit, red for hyper crit. Crit above 100% becomes Super Crit (x2). Super Crit above 100% becomes Hyper Crit (x3).",
             "Every 3 minutes enemies halve their speed and gain flat health, damage and reward, and their colour changes. Every 4 minutes the arena zooms out. Timer and enemy strength are on the bottom row of the top bar.",
             "Tap SHOP to buy consumables. Lightning Tower zaps and chains. Gas Tower damages everything in its area. Spiked Wall kills what touches it and breaks after 2 kills (more with upgrades). Auto Placer is unlocked in the upgrade shop.",
             "Tap the bag (top right) to open the inventory. Drag an item onto the field and let go to place it. Towers last 5 seconds. Drop a tower onto a placed Auto Placer to store it.",
-            "Tap MENU (bottom left) to pause. Leaving to the main menu saves your run, and CONTINUE RUN picks it up. Only a death ends a run. HUD SIZE in SETTINGS scales the text and buttons."
+            "Tap MENU (bottom left) to pause. Leaving to the main menu saves your run, and CONTINUE RUN picks it up. Only a death ends a run. SETTINGS has a GAME SPEED slider (0.33x to 3x) and HUD SIZE, which scales the text and buttons."
     };
     private static final int TUTORIAL_FIRE_PAGE = 2;   // page with a working sample FIRE button
     private boolean tutorialSeen = false;               // saved; never show the first-round tutorial again
@@ -3987,7 +3987,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
         // In-round MENU button and STAT button (shows how many Stat Codes are held)
         drawHudButton(canvas, hudMenuRect(), "MENU");
-        drawHudButton(canvas, hudStatRect(), "STAT " + statCodes + (statAutoSelect ? " AUTO" : ""));
+        // AUTO STAT on: the button turns amber (the same face as an action button); off: normal grey
+        drawButtonFace(canvas, hudStatRect(), "STAT " + statCodes, statAutoSelect, hudButtonScale());
         drawHudButton(canvas, hudShopRect(), "SHOP");
         drawBagButton(canvas);
 
@@ -4589,7 +4590,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     // A fixed-height panel, centred on screen. Short pages no longer leave a large empty box.
     private float[] tutorialPanelRect() {
-        float h = Math.min(580f, getHeight() * 0.9f);
+        float h = Math.min(700f, getHeight() * 0.9f);   // room for the longer pages
         float top = (getHeight() - h) / 2f;
         return new float[]{SHOP_MARGIN, top, getWidth() - SHOP_MARGIN, top + h};
     }

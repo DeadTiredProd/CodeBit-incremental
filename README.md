@@ -201,7 +201,7 @@ Non-circle player shapes turn to face your aim. **SETTINGS > COSMETIC AIM SPIN**
 - **PAUSE > NEW RUN:** ends the current run now. It takes you to the end-of-round screen with that run's stats, the same as a death.
 - **FIRE:** hold to shoot. Tap to turn **AUTO** on or off. AUTO keeps firing after you let go, and stays on when a menu is open.
 - **AIM BY TOUCH:** touch the play field where you want to aim. The character turns toward that point and fires while your finger is down. Auto-aim takes over again when you lift it. Touches on HUD buttons and inside an open inventory do not aim.
-- **STAT:** spend a Stat Code on a random stat (3 offers). **Hold** the STAT button to turn **AUTO STAT** on or off. While it is on, each Stat Code is spent on a random offer as soon as you earn it, without opening the menu. The button shows AUTO while it is on.
+- **STAT:** spend a Stat Code on a random stat (3 offers). **Hold** the STAT button to turn **AUTO STAT** on or off. While it is on, each Stat Code is spent on a random offer as soon as you earn it, without opening the menu. The button turns amber while it is on.
 - **SETTINGS > GAME SPEED:** a slider with five notches, from 0.33× to 3× in both directions (0.33×, 0.58×, 1×, 1.73×, 3×). It changes how fast the round runs, including enemies, shots and timers.
 - **SHOP:** buy consumables (the round pauses while open)
 - **Bag:** open or close the inventory. Drag items onto the field to place them
