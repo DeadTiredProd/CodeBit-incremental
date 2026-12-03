@@ -36,29 +36,38 @@ is already newer than the latest release, it reports "Already up to date".
 - Player is a circle fixed in the center of the screen
 - Enemies spawn from the edges and move toward the player
 - Auto-attacks the nearest enemy
-- Difficulty increases over time
+- Difficulty increases over time (see **Timed Scaling**)
 - Enemies drop **Code Bits**
 - Permanent upgrades between runs
+- Run-only drops: Stat Codes, Legendaries, and consumables (see **Run Drops**)
 
 ## Boss System
 
 | Type       | Interval     | Appearance     | Notes                                      |
 |------------|--------------|----------------|--------------------------------------------|
-| Mini Boss  | Every 30s    | Purple, larger | Must be killed to allow a real Boss        |
-| Boss       | Every 60s    | Orange, big    | Only spawns if previous Mini Boss was killed. Otherwise another Mini Boss spawns |
+| Mini Boss  | Every 30s    | Purple, larger | Must be killed to allow a Main Boss        |
+| Main Boss  | Every 60s    | Orange, big    | Only spawns if the previous Mini Boss was killed. Otherwise another Mini Boss spawns |
 
-Main Bosses come in three variants, cycling in order (Toxic Boss, Healer Boss, Colossus Boss, Toxic Boss, ...).
-All Main Bosses are buffed: +50% health and contact damage, and their poison and heal are 50% stronger.
-The numbers in the table below include the buff.
+- Killing a Mini Boss sets a flag that unlocks the next Main Boss.
+- If the Mini Boss is still alive (or was not killed) when the Main Boss timer hits, a second Mini Boss spawns instead.
 
-| Variant  | Behaviour                                                                                   |
-|----------|---------------------------------------------------------------------------------------------|
-| Toxic    | Circles the player at a fixed distance. Every 6s throws a poison orb at the player. A hit starts poison lasting 4s, dealing 9 HP/s at level I (+50% per level). Ignores shield. |
-| Healer   | Spawns somewhere on the map and never moves. Heals enemies inside a 260px aura by 4.5% of their max health per second. |
-| Colossus | Giant with 6x health and a shield pool worth half its health. Slow at full health (0.4x speed), up to 2.0x as its health drops. |
+**Main Boss base stats:** 700 health and 60 contact damage, before the time and boss-number scaling below.
+Each Main Boss is buffed x1.5 on health, contact damage, poison and heal. Each Main Boss number after the first adds +50% health, contact damage and poison.
 
-- Killing a Mini Boss sets a flag that unlocks the next Boss spawn.
-- If the Mini Boss is still alive (or was not killed) when the Boss timer hits, a second Mini Boss spawns instead.
+Main Bosses cycle in order: Toxic, Healer, Colossus, Toxic, ...
+
+| Variant  | Spawn                  | Behaviour |
+|----------|------------------------|-----------|
+| Toxic    | Random spot on the map | Flies in until it circles the player at 240px. Every 6s throws a poison orb (first after 4s). A hit starts poison lasting 4s at 9 HP/s for the first Toxic (+50% per boss number). Ignores shield. |
+| Healer   | Random spot on the map | Never moves. Heals enemies inside its aura by 4.5% of their max health per second. The aura is 340px for the first Healer and grows 15% per boss number. |
+| Colossus | Edge                   | Giant with 4x the health of a Main Boss and a shield pool worth half its health. Slow at full health (0.4x speed), up to 2.0x as its health drops. |
+
+**Boss clear:** whenever a Main Boss spawns, every regular enemy on screen (Normal, Tank, Runner) is cleared, with no rewards. Mini-Bosses are not cleared. Each regular enemy cleared adds +1 to the base health and base damage of Main Bosses for the rest of the run.
+
+## Timed Scaling
+
+- **Every 3 minutes:** enemy movement speed is halved. The speed lost is added as a flat amount to every enemy's health, contact damage and reward (alive and new enemies). Speed and size are not changed.
+- **Every 4 minutes:** the arena zooms out 5% around the player. Everything looks smaller and the play area grows. The zoom stops at 50%.
 
 ## Run Drops (removed when the run ends)
 
@@ -66,31 +75,61 @@ Drops last for one run only. They are cleared when the run ends, so the next run
 
 **Runs are saved.** A run in progress survives closing the app, switching apps, or going to the main menu. The menu button then reads **CONTINUE RUN**. Only a death ends a run. Shots in flight at the moment of closing are not saved.
 
-**Mini-Boss drop:** one random stat boost per kill, +25% per stack.
+**Stat Codes:** each Mini Boss killed by your shots drops 1 Stat Code. Tap **STAT** during a round to spend one (1 per purchase). The menu offers 3 random stats. Each stack adds +25%.
 
-| Stat              |
-|-------------------|
-| Attack            |
-| Attack Speed      |
-| Projectile Speed  |
-| Max Health        |
-| Max Shield        |
+| Stat              | Effect per stack |
+|-------------------|------------------|
+| Attack            | +25% damage |
+| Attack Speed      | +25% attacks per second |
+| Projectile Speed  | +25% projectile speed |
+| Max Health        | +25% max health |
+| Max Shield        | +25% max shield |
+| Turn Speed        | +25% turn speed |
+| Crit Chance       | +25 percentage points |
+| Crit Damage       | +25% crit damage multiplier |
+| Shield Regen      | +25% shield regen per second |
+| Regen Delay       | Delay shortened by about 20% (divided by 1.25) |
+| Health Regen      | +1 HP per minute (flat) |
+| Greed             | +25% Code Bits per kill |
+| Dmg Multiplier    | +1.0 damage multiplier. Rare: each offer slot has a 5% chance to show it, at most one per menu |
+
+Stat Codes and run stat boosts are lost when you die.
+
+**Crit tiers:** total crit chance above 100% spills into Super Crit, and Super Crit above 100% spills into Hyper Crit. Each tier caps at 100%. The three rolls are separate.
+- **Crit** chance is the total, capped at 100%. A crit applies your crit damage multiplier.
+- **Super Crit** chance is the total above 100%, capped at 100%. A super crit multiplies the final damage by 2.
+- **Hyper Crit** chance is the total above 200%, capped at 100%. A hyper crit multiplies the final damage by 3.
+- Super and Hyper apply after every other damage modifier.
 
 **Main Boss drop:** one random Legendary per kill. Each stacks within the run.
 
-| Legendary | Effect                                                                                  |
-|-----------|-----------------------------------------------------------------------------------------|
+| Legendary | Effect |
+|-----------|--------|
 | Bounce    | Shots bounce off the screen edges. Each stack adds one bounce before a shot disappears. |
-| Pierce    | Shots pass through enemies, dealing one hit to each. Each stack adds one more enemy.    |
-| Splitter  | Each volley fires one extra stream per stack, spaced evenly around the player.          |
+| Pierce    | Shots pass through enemies, dealing one hit to each. Each stack adds one more enemy. |
+| Splitter  | Each volley fires one extra stream per stack, spaced evenly around the player. |
 
 **Synergies** turn on when both legendaries of a pair are owned:
 
-| Synergy   | Pair              | Effect                                                                 |
-|-----------|-------------------|------------------------------------------------------------------------|
+| Synergy   | Pair              | Effect |
+|-----------|-------------------|--------|
 | Ricochet  | Bounce + Pierce   | A bounce clears the shot's memory, so it can hit enemies it already passed |
-| Crossfire | Bounce + Splitter | Each extra splitter stream gets +1 bounce                              |
-| Barrage   | Pierce + Splitter | Each extra splitter stream gets +1 pierce                              |
+| Crossfire | Bounce + Splitter | Each extra splitter stream gets +1 bounce |
+| Barrage   | Pierce + Splitter | Each extra splitter stream gets +1 pierce |
+
+## Consumables (bought in the round)
+
+Tap **SHOP** during a round to buy consumables for **1000 Code Bits** each. You can hold up to 3 of each. The round pauses while the shop is open.
+
+Tap the **bag** button (top right) to open the inventory. Press an item, drag it onto the field, and let go to place it. Releasing it over the inventory, the HUD or the bag cancels. Up to **3 can be placed at once**, across all types. Consumables are cleared when you die.
+
+| Consumable      | Effect | Lasts |
+|-----------------|--------|-------|
+| Lightning Tower | Zaps the nearest enemy within 280px every 0.8s. The zap chains once to the nearest enemy within 200px. Each zap does 2x your damage. | 5s |
+| Gas Tower       | Damages every enemy within 210px each second, at 0.6x your damage per second. | 5s |
+| Spiked Wall     | A 260px wall across the line from you to where you dropped it. An enemy that touches it dies and counts as a kill. Breaks after 2 kills. | Until broken |
+
+Kills from consumables give the same rewards as a shot kill.
 
 ## Upgradable Stats (10 levels each)
 
@@ -116,6 +155,10 @@ Drops last for one run only. They are cleared when the run ends, so the next run
 ## Controls
 
 - Fully automatic combat
+- **FIRE:** hold to shoot. Tap to turn **AUTO** on or off. AUTO keeps firing after you let go, and stays on when a menu is open.
+- **STAT:** spend a Stat Code on a random stat (3 offers)
+- **SHOP:** buy consumables (the round pauses while open)
+- **Bag:** open or close the inventory. Drag items onto the field to place them
 - After death → upgrade shop
 - Tap upgrades to spend Code Bits
 - Drag inside the shop border to scroll the upgrade list

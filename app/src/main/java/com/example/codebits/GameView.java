@@ -185,8 +185,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private volatile boolean firePressed = false;    // shooting now: FIRE held or auto-fire on
     private boolean autoFire = false;                // swipe-down lock: keeps firing after release
     private int firePointerId = -1;                  // touch pointer currently on FIRE
-    private float fireStartY;                        // where that pointer first touched FIRE
-    private boolean fireSwiped;                      // this press already turned auto-fire on
+    private long fireDownMs = 0L;                    // when that pointer went down (tap vs hold)
+    private static final long FIRE_TAP_MAX_MS = 220L; // a press shorter than this is a tap that toggles AUTO
 
     // Upgrade list scrolling: drag to scroll, release without dragging to buy
     private float listScroll = 0f;
@@ -215,17 +215,22 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     // Tutorial: shown once when the first round starts; SETTINGS > REPLAY TUTORIAL shows it again
     private static final String[] TUTORIAL_TITLES = {
-            "WELCOME", "YOUR CHARACTER", "FIRE", "CODE BITS", "BOSSES",
-            "MINI-BOSS DROPS", "LEGENDARIES", "DAMAGE & CRIT", "RUNS & MENU"};
+            "WELCOME", "YOUR CHARACTER", "FIRE", "CODE BITS", "BOSSES", "BOSS CLEAR",
+            "MINI-BOSS DROPS", "LEGENDARIES", "DAMAGE & CRIT", "ENEMY SCALING", "CONSUMABLES",
+            "INVENTORY", "RUNS & MENU"};
     private static final String[] TUTORIAL_BODY = {
             "Code Bits is a survival game. Enemies walk in from the edges toward your character in the middle. Survive as long as you can.",
             "Your character stays in the middle and turns to face the biggest threat. Enemies hit your shield first, then your health. The shield refills after a few quiet seconds.",
-            "Hold FIRE to shoot and let go to stop. Hold, then swipe up to lock AUTO. Tap FIRE to unlock. Try it below:",
+            "Hold FIRE to shoot and let go to stop. Tap FIRE to turn AUTO on, and tap again to turn it off. AUTO stays on when you open a menu. Try it below:",
             "Enemies drop Code Bits. Spend them in the upgrade shop after each death. Hold an upgrade to keep buying it. RESET in CHARACTER refunds everything.",
-            "Mini-Bosses come every 30 seconds. Kill one to unlock the next Boss, which comes every 60 seconds. Bosses are Toxic (poison), Healer (heals nearby enemies) or Colossus (shielded, faster as it loses health).",
-            "Each Mini-Boss you kill with your shots drops 1 Stat Code. Tap STAT during a run to spend one: pick 1 of 3 random character stats. Dmg Multiplier (+1.0) is a rare offer. Each stack adds +25%. Stat Codes and these stat boosts are lost when you die.",
-            "Each Boss kill gives a random Legendary for the run. Bounce: shots bounce off the edges. Pierce: shots pass through enemies. Splitter: extra streams fire around you. Pairs unlock synergies.",
-            "Kills and crits build the Dmg multiplier once it is unlocked in the shop. Taking damage resets it. Crit Chance and Crit Damage are upgrades in the shop too.",
+            "Mini-Bosses come every 30 seconds. Kill one to unlock the next Main Boss, which comes every 60 seconds. Main Bosses cycle Toxic (poison orbs), Healer (heals enemies in its aura) and Colossus (shielded).",
+            "Each time a Main Boss spawns, every regular enemy on screen is cleared, with no rewards. Each one cleared adds +1 to Main Boss base health and damage for the run. Mini-Bosses are not cleared.",
+            "Each Mini-Boss you kill with your shots drops 1 Stat Code. Tap STAT in a round to spend one on 1 of 3 random stats. Each stack adds +25%. Dmg Multiplier (+1.0) is a rare offer. Codes and stat boosts are lost on death.",
+            "Each Main Boss kill gives a random Legendary for the run. Bounce: shots bounce off the edges. Pierce: shots pass through enemies. Splitter: extra streams fire around you. Pairs unlock synergies.",
+            "Kills and crits build the Dmg multiplier once unlocked in the shop. Taking damage resets it. Crit above 100% becomes Super Crit (x2 final damage). Super Crit above 100% becomes Hyper Crit (x3).",
+            "Every 3 minutes enemies lose half their movement speed, and the speed lost is added flat to every enemy's health, damage and reward. Every 4 minutes the arena zooms out a little.",
+            "Tap SHOP in a round to buy consumables for 1000 Code Bits each, up to 3 of each. Lightning Tower zaps and chains once. Gas Tower damages everything around it. Spiked Wall kills what touches it and breaks after 2 kills.",
+            "Tap the bag to open your inventory. Press an item, drag it onto the field and let go to place it. Up to 3 can be placed at once. Towers last 5 seconds. Inventory is lost on death.",
             "Tap MENU at the bottom left to pause. Leaving to the menu saves your run, and CONTINUE RUN picks it up. Only a death ends a run. Replay this tutorial from SETTINGS."
     };
     private static final int TUTORIAL_FIRE_PAGE = 2;   // page with a working sample FIRE button
@@ -234,8 +239,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private int tutorialPage = 0;
     // State of the sample FIRE button on the tutorial's FIRE page (separate from the real button)
     private int tutFirePointer = -1;
-    private float tutFireStartY = 0f;
-    private boolean tutFireSwiped = false;
+    private long tutFireDownMs = 0L;
     private boolean tutAutoFire = false;
     private boolean tutFirePressed = false;
 
@@ -272,6 +276,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     // Main bosses grow with every boss spawned this round (normal enemies do not). Each boss number adds
     // this much to its health, contact damage and poison. Health also grows faster with time than normal enemies.
     private static final float BOSS_LEVEL_GROWTH = 0.5f;         // +50% per boss number after the first
+    private static final float BOSS_BASE_HEALTH = 700f;          // main boss base health (was 350)
+    private static final float BOSS_BASE_DAMAGE = 60f;           // main boss base contact damage (was 30)
+    private static final float BOSS_CLEAR_BONUS = 1f;            // +1 boss base stat per enemy cleared by a boss spawn
+    private float bossBaseBonus = 0f;                             // run total from boss spawn clears
 
     // Poison: a cloud is thrown at the player, then poisons them for a few seconds
     private float poisonLeft = 0f;       // seconds of poison remaining
@@ -569,6 +577,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     public boolean onTouchEvent(MotionEvent event) {
         updateFireButton(event);
         if (tutorialActive) updateTutorialFire(event);
+        updateItemDrag(event);
+        if (event.getActionMasked() == MotionEvent.ACTION_DOWN) touchPointerId = event.getPointerId(0);
         // Same lock as the game loop so touch handling can't modify lists mid-update
         synchronized (getHolder()) {
             switch (event.getActionMasked()) {
@@ -603,6 +613,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         }
         if (statMenuOpen) {
             handleStatMenuClick(x, y);   // the stat menu takes all touches while it is up
+            return;
+        }
+        if (shopOpen) {
+            handleConsumableShopClick(x, y);   // the consumable shop takes all touches while it is up
             return;
         }
         if (updatePromptVisible()) {
@@ -749,45 +763,33 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     // FIRE button input:
     //  - hold: shoot while a finger is on the button
-    //  - press, hold, then swipe up: auto-fire turns on and keeps firing after release
-    //  - tap while auto-fire is on: turns auto-fire off
+    //  - quick tap: toggles AUTO on or off (AUTO keeps firing after release)
+    // Menus stop shooting but never change AUTO, so it is still on when the menu closes.
     private void updateFireButton(MotionEvent event) {
         // The FIRE button only works during a round
-        if (showMenu || showUpgradeScreen || paused || tutorialActive || statMenuOpen) {
+        if (showMenu || showUpgradeScreen || paused || tutorialActive || statMenuOpen || shopOpen) {
             firePointerId = -1;
-            fireSwiped = false;
-            autoFire = false;
             firePressed = false;
             return;
         }
 
         int action = event.getActionMasked();
         int idx = event.getActionIndex();
-        float swipeThreshold = 60f * getResources().getDisplayMetrics().density;
 
         switch (action) {
             case MotionEvent.ACTION_DOWN:
             case MotionEvent.ACTION_POINTER_DOWN:
                 if (firePointerId == -1 && inside(fireButtonRect(), event.getX(idx), event.getY(idx))) {
                     firePointerId = event.getPointerId(idx);
-                    fireStartY = event.getY(idx);
-                    fireSwiped = false;
-                }
-                break;
-            case MotionEvent.ACTION_MOVE:
-                if (firePointerId != -1 && !fireSwiped) {
-                    int i = event.findPointerIndex(firePointerId);
-                    if (i >= 0 && fireStartY - event.getY(i) > swipeThreshold) {
-                        fireSwiped = true;
-                        autoFire = true;
-                    }
+                    fireDownMs = System.currentTimeMillis();
                 }
                 break;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_POINTER_UP:
                 if (firePointerId != -1 && event.getPointerId(idx) == firePointerId) {
-                    // A plain tap (no swipe) switches auto-fire off
-                    if (!fireSwiped && autoFire) autoFire = false;
+                    if (System.currentTimeMillis() - fireDownMs < FIRE_TAP_MAX_MS) {
+                        autoFire = !autoFire;   // a quick tap toggles AUTO
+                    }
                     firePointerId = -1;
                 }
                 break;
@@ -870,6 +872,18 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             paused = true;
         } else if (inside(hudStatRect(), x, y)) {
             openStatMenu();
+        } else if (inside(hudShopRect(), x, y)) {
+            openConsumableShop();
+        } else if (inside(bagButtonRect(), x, y)) {
+            inventoryOpen = !inventoryOpen;
+        } else if (inventoryOpen) {
+            // Pressing a slot starts a drag; releasing it on the field places the item
+            for (int i = 0; i < CONS_COUNT; i++) {
+                if (inside(inventorySlotRect(i), x, y) && consumableInventory[i] > 0) {
+                    startItemDrag(i, x, y);
+                    return;
+                }
+            }
         }
     }
 
@@ -933,7 +947,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             return inside(pauseResumeRect(), x, y) || inside(pauseSettingsRect(), x, y)
                     || inside(pauseMainMenuRect(), x, y);
         }
-        return inside(hudMenuRect(), x, y) || inside(hudStatRect(), x, y);
+        return inside(hudMenuRect(), x, y) || inside(hudStatRect(), x, y) || inside(hudShopRect(), x, y)
+                || inside(bagButtonRect(), x, y);
     }
 
     // Short tap feedback when a button is pressed (respects the vibration setting)
@@ -1131,6 +1146,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         enemyFlatBonus = 0f;
         nextZoomTime = ZOOM_INTERVAL;
         worldZoom = 1f;
+        clearConsumables();
 
         // Reset boss timers
         nextMiniBossTime = 30f;
@@ -1154,9 +1170,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         if (!roundActive) return;
         roundActive = false;
         clearRunDrops();
-        // Stat Codes and the stat upgrades they bought are run-only: a death clears both
+        // Stat Codes, the stat upgrades they bought, and consumables are run-only: a death clears them
         statCodes = 0;
         statMenuOpen = false;
+        clearConsumables();
         clearSavedRun();   // a death is the only thing that ends a saved run
         totalRoundTime += gameTime;
         if (gameTime > longestRound) longestRound = gameTime;
@@ -1191,7 +1208,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     public void update(float deltaTime) {
         updateShopHold();   // runs in the shop too, so it comes before the round-only early return
-        if (showMenu || isGameOver || showUpgradeScreen || paused || tutorialActive || statMenuOpen) return;
+        if (showMenu || isGameOver || showUpgradeScreen || paused || tutorialActive || statMenuOpen || shopOpen) return;
 
         gameTime += deltaTime;
         if (bannerTimer > 0f) bannerTimer -= deltaTime;
@@ -1334,6 +1351,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             }
         }
 
+        // Consumables: towers zap and burn, walls catch enemies
+        updateConsumables(deltaTime);
+
         // Aim: the aim angle turns smoothly toward the current target. The turn rate is tied to
         // movement speed (movementSpeed / playerRadius rad/s), so aiming and sliding scale together.
         Enemy aimAt = pickTarget();
@@ -1359,7 +1379,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
         // Shooting: whenever FIRE is held or auto-fire is on, along the facing direction
         float attackInterval = 1f / attackSpeed;
-        if (firePressed && gameTime - lastAttackGameTime >= attackInterval) {
+        if ((firePointerId != -1 || autoFire) && gameTime - lastAttackGameTime >= attackInterval) {
             float speed = projectileSpeed;
             // Splitter: one stream plus one per splitter stack, spaced evenly around the player.
             // The first stream keeps the aim direction.
@@ -1434,36 +1454,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                     projIt.remove();
                 }
                 if (hit.health <= 0) {
-                    // Successfully killed
-                    if (hit.type == Enemy.TYPE_MINI_BOSS) {
-                        miniBossAlive = false;
-                        lastMiniBossKilled = true;
-                        grantStatCode();
-                    } else if (hit.type == Enemy.TYPE_BOSS) {
-                        bossAlive = false;
-                        grantLegendary(random.nextInt(LEG_COUNT));
-                    }
+                    registerKill(hit);
                     enemies.remove(hit);
-                    codeBits += Math.round(hit.reward * greedMultiplier);
-
-                    // Kill tracking
-                    roundKills++;
-                    killsByType[hit.type]++;
-                    if (hit.type == Enemy.TYPE_MINI_BOSS) {
-                        roundMiniBossKills++;
-                    } else if (hit.type == Enemy.TYPE_BOSS) {
-                        roundBossKills++;
-                    }
-
-                    // Multiplier gains (only once unlocked): +0.0001 per kill, plus bonus for mini-boss / boss
-                    if (multiplierUnlocked) {
-                        damageMultiplier += MULTI_PER_KILL;
-                        if (hit.type == Enemy.TYPE_MINI_BOSS) {
-                            damageMultiplier += MULTI_MINI_BOSS_KILL;
-                        } else if (hit.type == Enemy.TYPE_BOSS) {
-                            damageMultiplier += MULTI_BOSS_KILL;
-                        }
-                    }
                 }
             } else if (p.bouncesLeft > 0 && bounceOffEdge(p)) {
                 // Bounce: reflected back onto the screen, costs one bounce stack
@@ -1513,6 +1505,24 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             o.put("enemyFlatBonus", enemyFlatBonus);
             o.put("nextZoomTime", nextZoomTime);
             o.put("worldZoom", worldZoom);
+            o.put("bossBaseBonus", bossBaseBonus);
+            JSONArray inv = new JSONArray();
+            for (int v : consumableInventory) inv.put(v);
+            o.put("inventory", inv);
+            JSONArray placed = new JSONArray();
+            for (Placed p : placedItems) {
+                JSONObject po = new JSONObject();
+                po.put("type", p.type);
+                po.put("x", p.x);
+                po.put("y", p.y);
+                po.put("x2", p.x2);
+                po.put("y2", p.y2);
+                po.put("timeLeft", p.timeLeft);
+                po.put("strikeTimer", p.strikeTimer);
+                po.put("kills", p.kills);
+                placed.put(po);
+            }
+            o.put("placed", placed);
 
             JSONArray stats = new JSONArray();
             for (int v : runStatStacks) stats.put(v);
@@ -1586,6 +1596,25 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             enemyFlatBonus = (float) o.optDouble("enemyFlatBonus", 0.0);
             nextZoomTime = (float) o.optDouble("nextZoomTime", (zoomSteps + 1) * ZOOM_INTERVAL);
             worldZoom = (float) o.optDouble("worldZoom", Math.max(ZOOM_MIN, Math.pow(ZOOM_STEP, zoomSteps)));
+
+            // Consumables and the boss clear bonus (saves from before these existed start empty)
+            bossBaseBonus = (float) o.optDouble("bossBaseBonus", 0.0);
+            JSONArray inv = o.optJSONArray("inventory");
+            if (inv != null) {
+                for (int i = 0; i < Math.min(CONS_COUNT, inv.length()); i++) consumableInventory[i] = inv.getInt(i);
+            }
+            placedItems.clear();
+            JSONArray placed = o.optJSONArray("placed");
+            if (placed != null) {
+                for (int i = 0; i < placed.length(); i++) {
+                    JSONObject po = placed.getJSONObject(i);
+                    placedItems.add(new Placed(po.getInt("type"),
+                            (float) po.getDouble("x"), (float) po.getDouble("y"),
+                            (float) po.getDouble("x2"), (float) po.getDouble("y2"),
+                            (float) po.getDouble("timeLeft"), (float) po.getDouble("strikeTimer"),
+                            po.getInt("kills")));
+                }
+            }
 
             JSONArray stats = o.getJSONArray("runStats");
             // Saves from before the stat pool grew hold only the first 5 stats; the rest stay at 0
@@ -1702,10 +1731,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             showBanner("No Stat Codes - kill a Mini-Boss with your shots");
             return;
         }
-        // Release FIRE so the shots stop while the menu is up
+        // Shooting stops while the menu is up; AUTO stays as it was
         firePointerId = -1;
-        fireSwiped = false;
-        autoFire = false;
         firePressed = false;
         statMenuOpen = true;
     }
@@ -1737,6 +1764,515 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private void grantLegendary(int which) {
         legendaryStacks[which]++;
         showBanner("LEGENDARY " + LEG_NAMES[which] + " x" + legendaryStacks[which]);
+    }
+
+    // ===== Kills from anything other than a shot (consumables, walls). Same rewards as a shot kill.
+    // The caller removes the enemy from the list.
+    private void registerKill(Enemy hit) {
+        if (hit.type == Enemy.TYPE_MINI_BOSS) {
+            miniBossAlive = false;
+            lastMiniBossKilled = true;
+            grantStatCode();
+        } else if (hit.type == Enemy.TYPE_BOSS) {
+            bossAlive = false;
+            grantLegendary(random.nextInt(LEG_COUNT));
+        }
+        codeBits += Math.round(hit.reward * greedMultiplier);
+
+        roundKills++;
+        killsByType[hit.type]++;
+        if (hit.type == Enemy.TYPE_MINI_BOSS) {
+            roundMiniBossKills++;
+        } else if (hit.type == Enemy.TYPE_BOSS) {
+            roundBossKills++;
+        }
+
+        if (multiplierUnlocked) {
+            damageMultiplier += MULTI_PER_KILL;
+            if (hit.type == Enemy.TYPE_MINI_BOSS) {
+                damageMultiplier += MULTI_MINI_BOSS_KILL;
+            } else if (hit.type == Enemy.TYPE_BOSS) {
+                damageMultiplier += MULTI_BOSS_KILL;
+            }
+        }
+    }
+
+    private void finishIfDead(Enemy e) {
+        if (e.health <= 0f) {
+            registerKill(e);
+            enemies.remove(e);
+        }
+    }
+
+    // ===== Consumables: bought in the in-round shop, dragged from the inventory onto the field =====
+    private static final int CONS_LIGHTNING = 0;
+    private static final int CONS_GAS = 1;
+    private static final int CONS_WALL = 2;
+    private static final int CONS_COUNT = 3;
+    private static final String[] CONS_NAMES = {"Lightning Tower", "Gas Tower", "Spiked Wall"};
+    private static final String[] CONS_DESCRIPTIONS = {
+            "Zaps the nearest enemy every 0.8s. The zap chains once to a nearby enemy. Lasts 5s.",
+            "Damages every enemy inside its area each second. Lasts 5s.",
+            "An enemy that touches it dies and counts as a kill. Breaks after 2 kills."};
+    private static final int CONS_COST = 1000;
+    private static final int CONS_MAX_HELD = 3;       // per type, in the inventory
+    private static final int CONS_MAX_PLACED = 3;     // placed at once in a round, all types together
+    private static final float CONS_DURATION = 5f;    // towers; the wall lasts until it breaks
+    private static final float LIGHT_RANGE = 280f;
+    private static final float LIGHT_CHAIN_RANGE = 200f;
+    private static final float LIGHT_INTERVAL = 0.8f;
+    private static final float LIGHT_DAMAGE_MULT = 2f;   // zap damage = player damage x this
+    private static final float LIGHT_ARC_TIME = 0.15f;   // how long a zap stays on screen
+    private static final float GAS_RADIUS = 210f;
+    private static final float GAS_DPS_MULT = 0.6f;      // gas damage per second = player damage x this
+    private static final float WALL_HALF_LENGTH = 130f;
+    private static final float WALL_THICKNESS = 14f;
+    private static final int WALL_KILLS = 2;
+    private static final float HUD_BOTTOM = 140f;         // drops above this line land in the HUD, so they cancel
+
+    private final int[] consumableInventory = new int[CONS_COUNT];
+    private final List<Placed> placedItems = new ArrayList<>();
+    private final List<float[]> lightningArcs = new ArrayList<>();   // {x1, y1, x2, y2, timeLeft}
+    private boolean shopOpen = false;        // consumable shop overlay; the round pauses while open
+    private boolean inventoryOpen = false;   // inventory panel at the bottom; the round keeps running
+    private int dragType = -1;               // inventory item being dragged, or -1
+    private float dragX, dragY;              // finger position of that drag (screen pixels)
+    private int dragPointerId = -1;
+    private int touchPointerId = -1;         // pointer of the latest touch-down
+    private final Paint towerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint lightningPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint gasPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint wallPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint bagPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+    // A consumable on the field. Towers use (x, y) as their centre. A wall runs from (x, y) to (x2, y2).
+    private static class Placed {
+        final int type;
+        float x, y, x2, y2;
+        float timeLeft;      // seconds left (towers)
+        float strikeTimer;   // seconds until the next zap (lightning tower)
+        int kills;           // enemies destroyed so far (wall)
+
+        Placed(int type, float x, float y, float x2, float y2, float timeLeft, float strikeTimer, int kills) {
+            this.type = type;
+            this.x = x;
+            this.y = y;
+            this.x2 = x2;
+            this.y2 = y2;
+            this.timeLeft = timeLeft;
+            this.strikeTimer = strikeTimer;
+            this.kills = kills;
+        }
+    }
+
+    // The player's damage per hit, with the combo and Dmg Multiplier stat included
+    private float playerDamage() {
+        return attackDamage * (damageMultiplier + runStatStacks[RUN_STAT_DMG_MULT] * RUN_DMG_MULT_BONUS);
+    }
+
+    // Shield first (Colossus), then health
+    private void hitEnemyWithItem(Enemy e, float dmg) {
+        if (e.shield > 0f) {
+            float absorbed = Math.min(e.shield, dmg);
+            e.shield -= absorbed;
+            dmg -= absorbed;
+        }
+        e.health -= dmg;
+    }
+
+    private Enemy nearestEnemy(float x, float y, float range, Enemy exclude) {
+        Enemy best = null;
+        float bestD2 = range * range;
+        for (Enemy e : enemies) {
+            if (e == exclude) continue;
+            float dx = e.x - x;
+            float dy = e.y - y;
+            float d2 = dx * dx + dy * dy;
+            if (d2 <= bestD2) {
+                bestD2 = d2;
+                best = e;
+            }
+        }
+        return best;
+    }
+
+    // Distance from point P to segment A-B
+    private static float distToSegment(float px, float py, float ax, float ay, float bx, float by) {
+        float dx = bx - ax;
+        float dy = by - ay;
+        float len2 = dx * dx + dy * dy;
+        float t = len2 <= 0f ? 0f : Math.max(0f, Math.min(1f, ((px - ax) * dx + (py - ay) * dy) / len2));
+        float cx = ax + t * dx - px;
+        float cy = ay + t * dy - py;
+        return (float) Math.sqrt(cx * cx + cy * cy);
+    }
+
+    // Lightning tower zap: hits the nearest enemy in range, then chains once to the nearest enemy near that one
+    private void lightningStrike(Placed p) {
+        Enemy first = nearestEnemy(p.x, p.y, LIGHT_RANGE, null);
+        if (first == null) return;
+        float dmg = playerDamage() * LIGHT_DAMAGE_MULT;
+        lightningArcs.add(new float[]{p.x, p.y, first.x, first.y, LIGHT_ARC_TIME});
+        float fx = first.x;
+        float fy = first.y;
+        hitEnemyWithItem(first, dmg);
+        finishIfDead(first);
+
+        Enemy second = nearestEnemy(fx, fy, LIGHT_CHAIN_RANGE, first);
+        if (second != null) {
+            lightningArcs.add(new float[]{fx, fy, second.x, second.y, LIGHT_ARC_TIME});
+            hitEnemyWithItem(second, dmg);
+            finishIfDead(second);
+        }
+    }
+
+    // Runs every frame during a round: tower timers, gas damage, lightning zaps, and wall contacts
+    private void updateConsumables(float dt) {
+        Iterator<float[]> arcIt = lightningArcs.iterator();
+        while (arcIt.hasNext()) {
+            float[] a = arcIt.next();
+            a[4] -= dt;
+            if (a[4] <= 0f) arcIt.remove();
+        }
+
+        Iterator<Placed> it = placedItems.iterator();
+        while (it.hasNext()) {
+            Placed p = it.next();
+            if (p.type == CONS_WALL) continue;
+            p.timeLeft -= dt;
+            if (p.timeLeft <= 0f) {
+                it.remove();
+                continue;
+            }
+            if (p.type == CONS_LIGHTNING) {
+                p.strikeTimer -= dt;
+                if (p.strikeTimer <= 0f) {
+                    p.strikeTimer = LIGHT_INTERVAL;
+                    lightningStrike(p);
+                }
+            } else if (p.type == CONS_GAS) {
+                float dps = playerDamage() * GAS_DPS_MULT;
+                for (Enemy e : new ArrayList<>(enemies)) {
+                    float dx = e.x - p.x;
+                    float dy = e.y - p.y;
+                    if (dx * dx + dy * dy <= GAS_RADIUS * GAS_RADIUS) {
+                        hitEnemyWithItem(e, dps * dt);
+                        finishIfDead(e);
+                    }
+                }
+            }
+        }
+
+        // Spiked wall: an enemy touching it dies and counts as a kill. Two kills and the wall breaks.
+        for (Placed w : placedItems) {
+            if (w.type != CONS_WALL) continue;
+            for (Enemy e : new ArrayList<>(enemies)) {
+                if (w.kills >= WALL_KILLS) break;
+                if (distToSegment(e.x, e.y, w.x, w.y, w.x2, w.y2) < e.radius + WALL_THICKNESS) {
+                    registerKill(e);
+                    enemies.remove(e);
+                    w.kills++;
+                }
+            }
+        }
+        Iterator<Placed> wallIt = placedItems.iterator();
+        while (wallIt.hasNext()) {
+            Placed w = wallIt.next();
+            if (w.type == CONS_WALL && w.kills >= WALL_KILLS) wallIt.remove();
+        }
+    }
+
+    // Puts an inventory item on the field at a world position
+    private void placeConsumable(int type, float wx, float wy) {
+        if (consumableInventory[type] <= 0) return;
+        if (placedItems.size() >= CONS_MAX_PLACED) {
+            showBanner("Only 3 can be placed at once");
+            return;
+        }
+        Placed p;
+        if (type == CONS_WALL) {
+            // The wall lies across the line from the player to the drop point, so enemies coming in meet it
+            float dx = wx - homeX();
+            float dy = wy - homeY();
+            float len = (float) Math.sqrt(dx * dx + dy * dy);
+            float tx = len < 1f ? 1f : -dy / len;
+            float ty = len < 1f ? 0f : dx / len;
+            p = new Placed(type, wx - tx * WALL_HALF_LENGTH, wy - ty * WALL_HALF_LENGTH,
+                    wx + tx * WALL_HALF_LENGTH, wy + ty * WALL_HALF_LENGTH, 0f, 0f, 0);
+        } else {
+            p = new Placed(type, wx, wy, wx, wy, CONS_DURATION, LIGHT_INTERVAL, 0);
+        }
+        consumableInventory[type]--;
+        placedItems.add(p);
+        saveRun();
+    }
+
+    private void clearConsumables() {
+        for (int i = 0; i < CONS_COUNT; i++) consumableInventory[i] = 0;
+        placedItems.clear();
+        lightningArcs.clear();
+        bossBaseBonus = 0f;
+        shopOpen = false;
+        inventoryOpen = false;
+        dragType = -1;
+        dragPointerId = -1;
+    }
+
+    // ----- Drag from the inventory: press a slot, drag, release on the field to place -----
+    private void startItemDrag(int type, float x, float y) {
+        dragType = type;
+        dragX = x;
+        dragY = y;
+        dragPointerId = touchPointerId;
+    }
+
+    // Released over the field: place it. Released over the inventory, HUD or buttons: cancel.
+    private void finishItemDrag(float x, float y) {
+        int type = dragType;
+        dragType = -1;
+        dragPointerId = -1;
+        if (type < 0) return;
+        if (y < HUD_BOTTOM || y > inventoryPanelRect()[1] || inside(bagButtonRect(), x, y)) return;
+        float wx = homeX() + (x - homeX()) / worldZoom;
+        float wy = homeY() + (y - homeY()) / worldZoom;
+        placeConsumable(type, wx, wy);
+    }
+
+    // Keeps the drag going while the finger moves, and drops the item when it lifts
+    private void updateItemDrag(MotionEvent event) {
+        if (dragType < 0) return;
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_MOVE) {
+            int i = event.findPointerIndex(dragPointerId);
+            if (i >= 0) {
+                dragX = event.getX(i);
+                dragY = event.getY(i);
+            }
+        } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) {
+            int idx = event.getActionIndex();
+            if (event.getPointerId(idx) == dragPointerId) finishItemDrag(event.getX(idx), event.getY(idx));
+        } else if (action == MotionEvent.ACTION_CANCEL) {
+            dragType = -1;
+            dragPointerId = -1;
+        }
+    }
+
+    // ----- Layout -----
+    private float[] hudShopRect() { return new float[]{530f, getHeight() - 150f, 760f, getHeight() - 40f}; }
+
+    // Round button with an embossed bag. Its centre is in the top right, under the HUD strip.
+    private float[] bagButtonRect() {
+        float cx = getWidth() - 90f;
+        float cy = 190f;
+        return new float[]{cx - 46f, cy - 46f, cx + 46f, cy + 46f};
+    }
+
+    // Inventory panel: a strip just above the bottom buttons
+    private float[] inventoryPanelRect() {
+        return new float[]{30f, getHeight() - 300f, getWidth() - 30f, getHeight() - 165f};
+    }
+
+    private float[] inventorySlotRect(int i) {
+        float[] p = inventoryPanelRect();
+        float slotW = (p[2] - p[0] - 40f - 2f * 16f) / CONS_COUNT;
+        float left = p[0] + 20f + i * (slotW + 16f);
+        return new float[]{left, p[1] + 15f, left + slotW, p[3] - 15f};
+    }
+
+    private float[] consumableShopPanelRect() {
+        float top = getHeight() * 0.2f;
+        return new float[]{SHOP_MARGIN, top, getWidth() - SHOP_MARGIN, top + 800f};
+    }
+
+    private float[] consumableRowRect(int i) {
+        float[] p = consumableShopPanelRect();
+        float top = p[1] + 150f + i * 160f;
+        return new float[]{p[0] + 30f, top, p[2] - 30f, top + 140f};
+    }
+
+    private float[] consumableShopCloseRect() {
+        float[] p = consumableShopPanelRect();
+        return new float[]{p[0] + 30f, p[3] - 110f, p[2] - 30f, p[3] - 30f};
+    }
+
+    // ----- Shop -----
+    private void openConsumableShop() {
+        firePointerId = -1;
+        firePressed = false;
+        shopOpen = true;
+    }
+
+    private void buyConsumable(int type) {
+        if (codeBits < CONS_COST) {
+            showBanner("Not enough Code Bits");
+            return;
+        }
+        if (consumableInventory[type] >= CONS_MAX_HELD) {
+            showBanner("Inventory full: " + CONS_NAMES[type]);
+            return;
+        }
+        codeBits -= CONS_COST;
+        consumableInventory[type]++;
+        saveUpgrades();
+        saveRun();
+        showBanner("Bought " + CONS_NAMES[type]);
+    }
+
+    private void handleConsumableShopClick(float x, float y) {
+        for (int i = 0; i < CONS_COUNT; i++) {
+            if (inside(consumableRowRect(i), x, y)) {
+                buttonClickVibe();
+                buyConsumable(i);
+                return;
+            }
+        }
+        if (inside(consumableShopCloseRect(), x, y)) {
+            buttonClickVibe();
+            shopOpen = false;
+        }
+    }
+
+    private void drawConsumableShop(Canvas canvas) {
+        canvas.drawRect(0, 0, getWidth(), getHeight(), dimPaint);
+        float[] p = consumableShopPanelRect();
+        canvas.drawRoundRect(p[0], p[1], p[2], p[3], 24f, 24f, shopPanelPaint);
+        canvas.drawRoundRect(p[0], p[1], p[2], p[3], 24f, 24f, shopBorderPaint);
+
+        drawCenteredText(canvas, "CONSUMABLE SHOP", p[1] + 80f, titlePaint(56f));
+        smallText.setTextSize(34f);
+        drawCenteredText(canvas, "Code Bits: " + codeBits + "   Each costs " + CONS_COST, p[1] + 130f, smallText);
+
+        for (int i = 0; i < CONS_COUNT; i++) {
+            float[] r = consumableRowRect(i);
+            canvas.drawRoundRect(r[0], r[1], r[2], r[3], 16f, 16f, pressedAt(r) ? buttonPressedPaint : buttonPaint);
+            textPaint.setTextSize(40f);
+            canvas.drawText(CONS_NAMES[i], r[0] + 30f, r[1] + 52f, textPaint);
+            textPaint.setTextSize(42f);
+            smallText.setTextSize(28f);
+            String owned = "Owned " + consumableInventory[i] + "/" + CONS_MAX_HELD;
+            canvas.drawText(owned, r[2] - 30f - smallText.measureText(owned), r[1] + 52f, smallText);
+            smallText.setTextSize(26f);
+            float y = r[1] + 88f;
+            for (String line : wrapText(CONS_DESCRIPTIONS[i], r[2] - r[0] - 60f, smallText)) {
+                canvas.drawText(line, r[0] + 30f, y, smallText);
+                y += 28f;
+            }
+        }
+        drawButton(canvas, consumableShopCloseRect(), "CLOSE");
+    }
+
+    // ----- Bag button and inventory -----
+    // Embossed bag: a dark copy offset down-right, a light copy offset up-left, and the bag itself between them
+    private void drawBagIcon(Canvas canvas, float cx, float cy, int color) {
+        bagPaint.setStyle(Paint.Style.FILL);
+        bagPaint.setColor(color);
+        canvas.drawRoundRect(cx - 22f, cy - 8f, cx + 22f, cy + 24f, 7f, 7f, bagPaint);
+        bagPaint.setStyle(Paint.Style.STROKE);
+        bagPaint.setStrokeWidth(6f);
+        canvas.drawArc(cx - 13f, cy - 26f, cx + 13f, cy + 2f, 180f, 180f, false, bagPaint);
+        bagPaint.setStyle(Paint.Style.FILL);
+    }
+
+    private void drawBagButton(Canvas canvas) {
+        float[] r = bagButtonRect();
+        float cx = (r[0] + r[2]) / 2f;
+        float cy = (r[1] + r[3]) / 2f;
+        boolean pressed = pressedAt(r);
+        canvas.drawCircle(cx, cy, 46f, pressed || inventoryOpen ? accentPressedPaint : accentPaint);
+        drawBagIcon(canvas, cx + 2f, cy + 3f, 0xFF4A2C00);   // shadow
+        drawBagIcon(canvas, cx - 1f, cy - 2f, 0xFFFFE08A);   // highlight
+        drawBagIcon(canvas, cx, cy, 0xFF8C5A00);             // the bag
+    }
+
+    private void drawConsumableIcon(Canvas canvas, int type, float cx, float cy, float scale) {
+        if (type == CONS_LIGHTNING) {
+            towerPaint.setColor(0xFFFDD835);
+            canvas.drawCircle(cx, cy, 18f * scale, towerPaint);
+            lightningPaint.setStyle(Paint.Style.STROKE);
+            lightningPaint.setStrokeWidth(4f * scale);
+            lightningPaint.setColor(0xFFFFF59D);
+            canvas.drawCircle(cx, cy, 28f * scale, lightningPaint);
+            lightningPaint.setStyle(Paint.Style.FILL);
+        } else if (type == CONS_GAS) {
+            gasPaint.setColor(0xFF9CCC65);
+            gasPaint.setAlpha(120);
+            canvas.drawCircle(cx, cy, 30f * scale, gasPaint);
+            gasPaint.setAlpha(255);
+            towerPaint.setColor(0xFF7CB342);
+            canvas.drawCircle(cx, cy, 12f * scale, towerPaint);
+        } else {
+            wallPaint.setStyle(Paint.Style.STROKE);
+            wallPaint.setStrokeWidth(8f * scale);
+            wallPaint.setColor(0xFFB0BEC5);
+            canvas.drawLine(cx - 34f * scale, cy, cx + 34f * scale, cy, wallPaint);
+            wallPaint.setStyle(Paint.Style.FILL);
+        }
+    }
+
+    private void drawInventory(Canvas canvas) {
+        float[] p = inventoryPanelRect();
+        canvas.drawRoundRect(p[0], p[1], p[2], p[3], 20f, 20f, shopPanelPaint);
+        canvas.drawRoundRect(p[0], p[1], p[2], p[3], 20f, 20f, shopBorderPaint);
+        for (int i = 0; i < CONS_COUNT; i++) {
+            float[] r = inventorySlotRect(i);
+            canvas.drawRoundRect(r[0], r[1], r[2], r[3], 14f, 14f, pressedAt(r) ? buttonPressedPaint : buttonPaint);
+            smallText.setTextSize(24f);
+            canvas.drawText(CONS_NAMES[i], r[0] + 14f, r[1] + 36f, smallText);
+            smallText.setTextSize(30f);
+            canvas.drawText("x" + consumableInventory[i], r[0] + 14f, r[3] - 16f, smallText);
+            drawConsumableIcon(canvas, i, r[2] - 48f, (r[1] + r[3]) / 2f, 1f);
+        }
+    }
+
+    // The item following the finger during a drag
+    private void drawItemGhost(Canvas canvas) {
+        if (dragType < 0) return;
+        drawConsumableIcon(canvas, dragType, dragX, dragY, 1.3f);
+    }
+
+    // Placed consumables, drawn inside the zoomed world
+    private void drawPlacedItems(Canvas canvas) {
+        for (Placed p : placedItems) {
+            if (p.type == CONS_LIGHTNING) {
+                lightningPaint.setStyle(Paint.Style.STROKE);
+                lightningPaint.setStrokeWidth(3f);
+                lightningPaint.setColor(0xFFFFF176);
+                lightningPaint.setAlpha(70);
+                canvas.drawCircle(p.x, p.y, LIGHT_RANGE, lightningPaint);
+                lightningPaint.setAlpha(255);
+                lightningPaint.setStyle(Paint.Style.FILL);
+                towerPaint.setColor(0xFFFDD835);
+                canvas.drawCircle(p.x, p.y, 22f, towerPaint);
+            } else if (p.type == CONS_GAS) {
+                gasPaint.setColor(0xFF9CCC65);
+                gasPaint.setAlpha(70);
+                canvas.drawCircle(p.x, p.y, GAS_RADIUS, gasPaint);
+                gasPaint.setAlpha(255);
+                towerPaint.setColor(0xFF7CB342);
+                canvas.drawCircle(p.x, p.y, 18f, towerPaint);
+            } else {
+                wallPaint.setStyle(Paint.Style.STROKE);
+                wallPaint.setStrokeWidth(2f * WALL_THICKNESS);
+                wallPaint.setColor(0xFFB0BEC5);
+                canvas.drawLine(p.x, p.y, p.x2, p.y2, wallPaint);
+                wallPaint.setStyle(Paint.Style.FILL);
+                wallPaint.setColor(0xFFECEFF1);
+                for (int k = 0; k <= 4; k++) {
+                    float t = k / 4f;
+                    canvas.drawCircle(p.x + (p.x2 - p.x) * t, p.y + (p.y2 - p.y) * t, 5f, wallPaint);
+                }
+            }
+        }
+        // Lightning zaps: a bright line that fades out
+        for (float[] a : lightningArcs) {
+            lightningPaint.setStyle(Paint.Style.STROKE);
+            lightningPaint.setStrokeWidth(5f);
+            lightningPaint.setColor(0xFFFFF59D);
+            lightningPaint.setAlpha((int) (255 * Math.max(0f, a[4] / LIGHT_ARC_TIME)));
+            canvas.drawLine(a[0], a[1], a[2], a[3], lightningPaint);
+            lightningPaint.setAlpha(255);
+            lightningPaint.setStyle(Paint.Style.FILL);
+        }
     }
 
     // Run ends: drops are removed and the base stats come back
@@ -1990,16 +2526,33 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         return randomEdgePosition();
     }
 
+    // Boss spawn event: when a main boss spawns, every regular enemy on the stage (Normal, Tank, Runner)
+    // is cleared, with no rewards and no kills. Mini-Bosses are not cleared. Each regular enemy
+    // cleared adds BOSS_CLEAR_BONUS to the main boss base health and damage for the rest of the run.
+    private void clearEnemiesForBoss() {
+        int cleared = 0;
+        Iterator<Enemy> it = enemies.iterator();
+        while (it.hasNext()) {
+            Enemy e = it.next();
+            if (e.type == Enemy.TYPE_MINI_BOSS || e.type == Enemy.TYPE_BOSS) continue;
+            it.remove();
+            cleared++;
+        }
+        bossBaseBonus += cleared * BOSS_CLEAR_BONUS;
+        if (cleared > 0) showBanner(cleared + " enemies cleared - Main Bosses grow stronger");
+    }
+
     private void spawnBoss() {
         float m = enemyMultiplier();
+        clearEnemiesForBoss();              // the spawn event runs first, so the new boss is not cleared
         mainBossSpawnCount++;               // counts up the boss number each round
         int level = mainBossSpawnCount;
         int variant = (level - 1) % 3;      // Toxic, Healer, Colossus, Toxic, ...
 
         float levelScale = bossLevelScale(level);
-        float health = (350f + gameTime * 15f) * m * MAIN_BOSS_BUFF * levelScale;
+        float health = (BOSS_BASE_HEALTH + gameTime * 15f) * m * MAIN_BOSS_BUFF * levelScale;
         float speed = (55f + gameTime * 2.2f) * m * enemySpeedScale;
-        float damage = (30f + gameTime * 1.1f) * m * MAIN_BOSS_BUFF * levelScale + enemyFlatBonus;
+        float damage = (BOSS_BASE_DAMAGE + gameTime * 1.1f) * m * MAIN_BOSS_BUFF * levelScale + enemyFlatBonus + bossBaseBonus;
         int reward = Math.round((80 + (int) (gameTime / 5)) * m + enemyFlatBonus);
         float radius = 58f;
         float[] pos = randomEdgePosition();
@@ -2013,7 +2566,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             pos = randomMapPosition();
         }
 
-        health += enemyFlatBonus;           // flat, so it is added after the Colossus health multiplier
+        health += enemyFlatBonus + bossBaseBonus;   // flat, so it is added after the Colossus health multiplier
         Enemy boss = new Enemy(pos[0], pos[1], radius, speed, health, health, damage, reward, Enemy.TYPE_BOSS);
         boss.name = VARIANT_NAMES[variant] + " Boss";
         boss.level = level;
@@ -2163,6 +2716,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             }
         }
 
+        // Consumables on the field
+        drawPlacedItems(canvas);
+
         // Projectiles
         for (Projectile p : projectiles) {
             canvas.drawCircle(p.x, p.y, PROJECTILE_RADIUS, projectilePaint);
@@ -2181,6 +2737,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         // In-round MENU button and STAT button (shows how many Stat Codes are held)
         drawButton(canvas, hudMenuRect(), "MENU");
         drawButton(canvas, hudStatRect(), "STAT " + statCodes);
+        drawButton(canvas, hudShopRect(), "SHOP");
+        drawBagButton(canvas);
 
         // FIRE button: highlighted while held
         float[] fire = fireButtonRect();
@@ -2194,8 +2752,13 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 (fire[1] + fire[3]) / 2f + fireText.getTextSize() / 3f, fireText);
         fireText.setTextSize(firePressed ? 42f : 48f);
 
+        if (inventoryOpen) drawInventory(canvas);
+        drawItemGhost(canvas);
+
         if (statMenuOpen) {
             drawStatMenu(canvas);
+        } else if (shopOpen) {
+            drawConsumableShop(canvas);
         } else if (paused) {
             drawPauseOverlay(canvas);
         }
@@ -2326,9 +2889,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         touchDown = false;
         firePointerId = -1;
         firePressed = false;
-        autoFire = false;
         tutFirePointer = -1;
-        tutFireSwiped = false;
         tutAutoFire = false;
         tutFirePressed = false;
         if (!replay) {
@@ -2426,42 +2987,30 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         drawPrimaryButton(canvas, updateNowRect(), updater.isBusy() ? "WORKING..." : "UPDATE NOW");
     }
 
-    // Works like the real FIRE button: hold to fire, swipe up to lock AUTO, tap to unlock.
+    // Works like the real FIRE button: hold to fire, quick tap toggles AUTO.
     // Only active on the FIRE page; the real FIRE button stays off during the tutorial.
     private void updateTutorialFire(MotionEvent event) {
         if (tutorialPage != TUTORIAL_FIRE_PAGE) {
             tutFirePointer = -1;
-            tutFireSwiped = false;
             tutAutoFire = false;
             tutFirePressed = false;
             return;
         }
         int action = event.getActionMasked();
         int idx = event.getActionIndex();
-        float swipeThreshold = 60f * getResources().getDisplayMetrics().density;
         switch (action) {
             case MotionEvent.ACTION_DOWN:
             case MotionEvent.ACTION_POINTER_DOWN:
                 if (tutFirePointer == -1 && inside(tutorialFireRect(), event.getX(idx), event.getY(idx))) {
                     tutFirePointer = event.getPointerId(idx);
-                    tutFireStartY = event.getY(idx);
-                    tutFireSwiped = false;
-                }
-                break;
-            case MotionEvent.ACTION_MOVE:
-                if (tutFirePointer != -1 && !tutFireSwiped) {
-                    int i = event.findPointerIndex(tutFirePointer);
-                    if (i >= 0 && tutFireStartY - event.getY(i) > swipeThreshold) {
-                        tutFireSwiped = true;
-                        tutAutoFire = true;
-                    }
+                    tutFireDownMs = System.currentTimeMillis();
                 }
                 break;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_POINTER_UP:
                 if (tutFirePointer != -1 && event.getPointerId(idx) == tutFirePointer) {
-                    // A plain tap while locked unlocks AUTO
-                    if (!tutFireSwiped && tutAutoFire) tutAutoFire = false;
+                    // A quick tap toggles AUTO on or off, same as the real FIRE button
+                    if (System.currentTimeMillis() - tutFireDownMs < FIRE_TAP_MAX_MS) tutAutoFire = !tutAutoFire;
                     tutFirePointer = -1;
                 }
                 break;
