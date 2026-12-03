@@ -1964,18 +1964,24 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         jitterVelocity(p, nx, ny);
     }
 
-    // Turns a shot's direction by a random small angle (up to BOUNCE_JITTER) after a bounce.
-    // The turn is skipped if it would send the shot back into the side it bounced off.
-    // keepX, keepY: the side the shot must keep heading toward (dot product must stay positive)
+    // Turns a shot's direction by a random angle (up to BOUNCE_JITTER either way) after a bounce.
+    // keepX, keepY: the side the shot must keep heading toward (dot product must stay positive).
+    // If the random turn would send the shot back through that side, the turn is halved until it fits.
+    // This keeps a variation on glancing hits too, instead of skipping them.
     private void jitterVelocity(Projectile p, float keepX, float keepY) {
         float angle = (random.nextFloat() * 2f - 1f) * BOUNCE_JITTER;
-        float c = (float) Math.cos(angle);
-        float s = (float) Math.sin(angle);
-        float nvx = p.vx * c - p.vy * s;
-        float nvy = p.vx * s + p.vy * c;
-        if (nvx * keepX + nvy * keepY <= 0f) return;
-        p.vx = nvx;
-        p.vy = nvy;
+        for (int i = 0; i < 5; i++) {
+            float c = (float) Math.cos(angle);
+            float s = (float) Math.sin(angle);
+            float nvx = p.vx * c - p.vy * s;
+            float nvy = p.vx * s + p.vy * c;
+            if (nvx * keepX + nvy * keepY > 0f) {
+                p.vx = nvx;
+                p.vy = nvy;
+                return;
+            }
+            angle *= 0.5f;
+        }
     }
 
     // Turns a shot's direction by a fixed angle (used for the Barrage copy)
