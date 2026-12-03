@@ -292,23 +292,63 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     // Tutorial: shown once when the first round starts; SETTINGS > REPLAY TUTORIAL shows it again
     private static final String[] TUTORIAL_TITLES = {
-            "WELCOME", "YOUR CHARACTER", "FIRE", "CODE BITS", "BOSSES", "BOSS CLEAR",
-            "MINI-BOSS DROPS", "LEGENDARIES", "DAMAGE & CRIT", "ENEMY SCALING", "CONSUMABLES",
-            "INVENTORY", "RUNS & MENU"};
+            "WELCOME", "YOUR CHARACTER", "FIRE", "CODE BITS", "BOSSES", "BOSS TYPES", "BOSS CLEAR",
+            "MINI-BOSS DROPS", "DODGE & STAMINA", "RUN UPGRADES", "DAMAGE & CRIT", "ENEMY SCALING",
+            "CONSUMABLES", "INVENTORY", "MENU & RUNS"};
+
+    // HUD pieces a tutorial page can point at. The page outlines the piece and labels where it is.
+    private static final int TGT_NONE = -1;
+    private static final int TGT_BARS = 0;         // HP, shield and stamina bars, top left
+    private static final int TGT_CODEBITS = 1;     // Code Bits total, top right
+    private static final int TGT_STATUS_ROW = 2;   // timer, enemy strength and boss status, bottom row of the top bar
+    private static final int TGT_BUFFS = 3;        // run upgrades line, above the bottom buttons
+    private static final int TGT_MENU = 4;
+    private static final int TGT_STAT = 5;
+    private static final int TGT_SHOP = 6;
+    private static final int TGT_FIRE = 7;
+    private static final int TGT_BAG = 8;
+    private static final String[] TUTORIAL_TARGET_LABELS = {
+            "HP, SHIELD & STAMINA BARS (top left)",
+            "CODE BITS (top right)",
+            "TIMER & BOSS STATUS (bottom row of the top bar)",
+            "RUN UPGRADES (above the bottom buttons)",
+            "MENU (bottom left)",
+            "STAT (bottom row, 2nd button)",
+            "SHOP (bottom row, 3rd button)",
+            "FIRE (bottom right)",
+            "BAG (top right)"};
+    private static final int[] TUTORIAL_TARGETS = {
+            TGT_NONE,        // welcome
+            TGT_BARS,        // your character
+            TGT_FIRE,        // fire (with a sample button on the page)
+            TGT_CODEBITS,    // code bits
+            TGT_STATUS_ROW,  // bosses
+            TGT_NONE,        // boss types
+            TGT_NONE,        // boss clear
+            TGT_STAT,        // mini-boss drops
+            TGT_BARS,        // dodge and stamina
+            TGT_BUFFS,       // run upgrades
+            TGT_NONE,        // damage and crit
+            TGT_STATUS_ROW,  // enemy scaling
+            TGT_SHOP,        // consumables
+            TGT_BAG,         // inventory
+            TGT_MENU};       // menu and runs
     private static final String[] TUTORIAL_BODY = {
-            "Code Bits is a survival game. Enemies walk in from the edges toward your character in the middle. Survive as long as you can.",
-            "Your character stays in the middle and turns to face the biggest threat. Enemies hit your shield first, then your health. The shield refills after a few quiet seconds.",
-            "Hold FIRE to shoot and let go to stop. Tap FIRE to turn AUTO on, and tap again to turn it off. AUTO stays on when you open a menu. Try it below:",
-            "Enemies drop Code Bits. Spend them in the upgrade shop after each death. Hold an upgrade to keep buying it. RESET in CHARACTER refunds everything.",
-            "Mini-Bosses come every 30 seconds. Kill one to unlock the next Main Boss, which comes every 60 seconds. Main Bosses cycle Toxic (poison orbs), Healer (heals enemies in its aura) and Colossus (shielded).",
-            "Each time a Main Boss spawns, every regular enemy on screen is cleared, with no rewards. Each one cleared adds +1 to Main Boss base health and damage for the run. Mini-Bosses are not cleared.",
-            "Each Mini-Boss you kill with your shots drops 1 Stat Code. Tap STAT in a round to spend one on 1 of 3 random stats. Each stack adds +25%. Dmg Multiplier (+1.0) is a rare offer. Codes and stat boosts are lost on death.",
-            "Each Main Boss kill gives a random Legendary for the run. Bounce: shots bounce off the edges. Pierce: shots pass through enemies. Splitter: extra streams fire around you. Pairs unlock synergies.",
-            "Kills and crits build the Dmg multiplier once unlocked in the shop. Taking damage resets it. Crit above 100% becomes Super Crit (x2 final damage). Super Crit above 100% becomes Hyper Crit (x3).",
-            "Every 3 minutes enemies lose half their movement speed, and the speed lost is added flat to every enemy's health, damage and reward. Every 4 minutes the arena zooms out a little.",
-            "Tap SHOP in a round to buy consumables for 1000 Code Bits each, up to 3 of each. Lightning Tower zaps and chains once. Gas Tower damages everything around it. Spiked Wall kills what touches it and breaks after 2 kills.",
-            "Tap the bag to open your inventory. Press an item, drag it onto the field and let go to place it. Up to 3 can be placed at once. Towers last 5 seconds. Inventory is lost on death.",
-            "Tap MENU at the bottom left to pause. Leaving to the menu saves your run, and CONTINUE RUN picks it up. Only a death ends a run. Replay this tutorial from SETTINGS."
+            "Survive as long as you can. Enemies walk in from the edges toward your character in the centre. When you die, the upgrade shop opens.",
+            "Your character stays in the centre and turns to face the nearest threat. Enemies hit your shield first, then your health. The shield refills after a few quiet seconds.",
+            "Hold FIRE to shoot and let go to stop. Tap FIRE to switch AUTO on or off. AUTO keeps firing when you let go and stays on when a menu is open. The real button is bottom right. Try the sample below.",
+            "Enemies drop Code Bits, shown top right. Spend them in the upgrade shop after each death. Hold an upgrade to keep buying it. RESET in CHARACTER refunds everything.",
+            "Mini-Bosses come every 30 seconds. Kill one to unlock the next Main Boss, which comes every 60 seconds. The bottom row of the top bar shows the timer and what is alive or coming next.",
+            "Toxic: invulnerable for 3 seconds after it spawns, then throws poison orbs. Healer: never moves, heals enemies in its aura and has triple health. Colossus: its shield regenerates until it breaks.",
+            "When a Main Boss spawns, every regular enemy on screen is cleared with no rewards. Each one cleared adds +1 to Main Boss base health and damage for the run. Mini-Bosses are not cleared.",
+            "Each Mini-Boss your shots kill drops 1 Stat Code. Tap STAT to spend one on 1 of 3 random stats. Each stack adds +25%. Stat codes and stat boosts are lost on death.",
+            "A contact hit can be dodged. Dodge chance comes from the upgrade shop and the Dodge stat. A dodge costs stamina, which refills over time. The enemy still disappears when you dodge it.",
+            "Run upgrades are listed above the bottom buttons: legendaries, stat boosts and synergies. Bounce: shots bounce off edges. Pierce: shots pass through enemies. Splitter: extra streams fire around you.",
+            "A crit that kills leaves an X where the enemy died: white for crit, yellow for super crit, red for hyper crit. Crit above 100% becomes Super Crit (x2). Super Crit above 100% becomes Hyper Crit (x3).",
+            "Every 3 minutes enemies halve their speed and gain flat health, damage and reward, and their colour changes. Every 4 minutes the arena zooms out. Timer and enemy strength are on the bottom row of the top bar.",
+            "Tap SHOP to buy consumables. Lightning Tower zaps and chains. Gas Tower damages everything in its area. Spiked Wall kills what touches it and breaks after 2 kills. Auto Placed is unlocked in the upgrade shop.",
+            "Tap the bag (top right) to open the inventory. Drag an item onto the field and let go to place it. Towers last 5 seconds. Drop a tower onto a placed Auto Placed to store it.",
+            "Tap MENU (bottom left) to pause. Leaving to the main menu saves your run, and CONTINUE RUN picks it up. Only a death ends a run. HUD SIZE in SETTINGS scales the text and buttons."
     };
     private static final int TUTORIAL_FIRE_PAGE = 2;   // page with a working sample FIRE button
     private boolean tutorialSeen = false;               // saved; never show the first-round tutorial again
@@ -422,6 +462,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final float DODGE_TEXT_TIME = 0.6f;
     private static final float CRIT_MARK_TIME = 0.8f;
     private final Paint critPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint tutHighlightPaint = new Paint(Paint.ANTI_ALIAS_FLAG);   // outline around the HUD piece a tutorial page covers
     private final Paint bannerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final List<Enemy> enemies = new ArrayList<>();
     private final Random random = new Random();
@@ -626,6 +667,22 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             for (int i = 0; i < critDamageLevel; i++) codeBitsSpent += rowCost(CRIT_DAMAGE_ROW, i);
             if (multiplierUnlocked) codeBitsSpent += MULTIPLIER_UNLOCK_COST;
         }
+
+        // One-time repair. Code Bits used to be an int, so a balance past 2^31 wrapped to a negative number.
+        // Each wrap is exactly 2^32, so adding it back restores the real balance. The flag is saved
+        // with the repaired values, so this runs once per save.
+        if (!prefs.getBoolean("cbWrapFixed", false)) {
+            codeBits = unwrapInt32(codeBits);
+            codeBitsSpent = unwrapInt32(codeBitsSpent);
+            saveUpgrades();
+        }
+    }
+
+    // A negative value that came from an int wrap gets 2^32 added until it is back to a real, non-negative amount
+    private static long unwrapInt32(long value) {
+        long v = value;
+        while (v < 0) v += 1L << 32;
+        return v;
     }
 
     private void saveUpgrades() {
@@ -643,6 +700,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 .putInt("greedLevel", greedLevel)
                 .putInt("critChanceLevel", critChanceLevel)
                 .putInt("critDamageLevel", critDamageLevel)
+                .putBoolean("cbWrapFixed", true)
                 .putLong("codeBitsL", codeBits)
                 .putLong("codeBitsSpentL", codeBitsSpent)
                 .putInt("statCodes", statCodes)
@@ -3754,6 +3812,54 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         boolean last = tutorialPage == TUTORIAL_TITLES.length - 1;
         drawButton(canvas, tutorialSkipRect(), "SKIP");
         drawPrimaryButton(canvas, tutorialNextRect(), last ? "DONE" : "NEXT");
+
+        drawTutorialHighlight(canvas, TUTORIAL_TARGETS[tutorialPage]);
+    }
+
+    // Screen rectangle of a HUD piece, {left, top, right, bottom}, matching where the game draws it
+    private float[] tutorialTargetRect(int target) {
+        float w = getWidth();
+        switch (target) {
+            case TGT_BARS: {
+                float barW = Math.min(380f, w * 0.32f);
+                return new float[]{20f, 16f, 32f + barW + 12f, 118f};
+            }
+            case TGT_CODEBITS: return new float[]{w - 300f, 14f, w - 20f, 66f};
+            case TGT_STATUS_ROW: return new float[]{20f, 124f, w - 20f, 150f};
+            case TGT_BUFFS: {
+                float top = inventoryPanelRect()[1];
+                return new float[]{20f, top - 4f, w - 20f, top + 48f};
+            }
+            case TGT_MENU: return hudMenuRect();
+            case TGT_STAT: return hudStatRect();
+            case TGT_SHOP: return hudShopRect();
+            case TGT_FIRE: return fireButtonRect();
+            case TGT_BAG: return bagButtonRect();
+            default: return null;
+        }
+    }
+
+    // Outlines the HUD piece a page is about and labels where it is. Labels go below pieces at the top
+    // of the screen and above pieces at the bottom.
+    private void drawTutorialHighlight(Canvas canvas, int target) {
+        if (target == TGT_NONE) return;
+        float[] r = tutorialTargetRect(target);
+        if (r == null) return;
+        tutHighlightPaint.setStyle(Paint.Style.STROKE);
+        tutHighlightPaint.setStrokeWidth(6f);
+        tutHighlightPaint.setColor(0xFFFFB74D);
+        canvas.drawRoundRect(r[0] - 10f, r[1] - 10f, r[2] + 10f, r[3] + 10f, 20f, 20f, tutHighlightPaint);
+
+        String label = TUTORIAL_TARGET_LABELS[target];
+        smallText.setTextSize(30f);
+        smallText.setColor(0xFFFFB74D);
+        float textW = smallText.measureText(label);
+        float x = (r[0] + r[2]) / 2f - textW / 2f;
+        x = Math.max(20f, Math.min(getWidth() - 20f - textW, x));
+        boolean atBottom = r[1] > getHeight() / 2f;
+        float y = atBottom ? r[1] - 26f : r[3] + 50f;
+        canvas.drawText(label, x, y, smallText);
+        smallText.setColor(COLOR_TEXT);
     }
 
     // Word-wraps each paragraph (split on \n) to the given width
