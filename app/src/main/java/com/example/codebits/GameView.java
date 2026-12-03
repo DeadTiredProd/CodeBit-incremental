@@ -91,7 +91,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     // Rows for UNLOCK ALL: character stats (health through crit damage), consumable power and hold upgrades,
     // field slots, then dodge, stamina and dodge cost. Excludes the Damage Multiplier and Auto Placed.
     private static final int[] STAT_UPGRADE_ROWS = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
-            13, 14, 15, 16, 17, 18, 19, 20, 21, 22};
+            13, 14, 15, 16, 17, 18, 19, 20, 21, 22, AUTO_HOLD_ROW};
     private static final int ROW_DODGE = 20;
     private static final int ROW_STAMINA = 21;
     private static final int ROW_DODGE_COST = 22;
@@ -1346,6 +1346,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     // Cost of every level still missing from the character stats that are not maxed out yet
     private long unlockAllStatsCost() {
         long total = 0;
+        // One-time unlocks: the Damage Multiplier and Auto Placed
+        if (!multiplierUnlocked) total += MULTIPLIER_UNLOCK_COST;
+        if (!autoPlacedUnlocked) total += AUTO_UNLOCK_COST;
         for (int row : STAT_UPGRADE_ROWS) {
             int maxLevel = maxLevel(row);
             for (int level = rowLevel(row); level < maxLevel; level++) {
@@ -1356,6 +1359,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     }
 
     private boolean allStatsMaxed() {
+        if (!multiplierUnlocked || !autoPlacedUnlocked) return false;
         for (int row : STAT_UPGRADE_ROWS) {
             if (rowLevel(row) < maxLevel(row)) return false;
         }
@@ -1373,6 +1377,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         }
         codeBits -= cost;
         codeBitsSpent += cost;
+        multiplierUnlocked = true;
+        autoPlacedUnlocked = true;   // before the Auto Placed inventory levels, which need it
         for (int row : STAT_UPGRADE_ROWS) {
             while (rowLevel(row) < maxLevel(row)) rowLevelUp(row);
         }
