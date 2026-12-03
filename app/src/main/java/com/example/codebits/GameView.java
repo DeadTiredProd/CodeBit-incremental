@@ -51,7 +51,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     // Dodge and stamina. Dodge chance per level, stamina pool per level, and the dodge cost reduction.
     private static final float DODGE_PER_LEVEL = 0.05f;        // 0% at level 0, 50% at level 10
     private static final float STAMINA_BASE = 100f;
-    private static final float STAMINA_PER_LEVEL = 1.5f;
+    private static final float STAMINA_GROWTH = 1.5f;          // max stamina is multiplied by this each level
     private static final float STAMINA_REGEN = 20f;            // stamina per second
     private static final float DODGE_BASE_COST = 100f;
     private static final float DODGE_COST_STEP = 10f;           // each Dodge Cost upgrade takes this off
@@ -84,7 +84,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final float ENEMY_MULT_PER_BOSS = 0.5f;
 
     // Upgrade shop rows
-    private static final int UPGRADE_ROWS = 23;
+    private static final int UPGRADE_ROWS = 25;
+    private static final int AUTO_UNLOCK_ROW = 23;      // one-time unlock of the Auto Placed consumable
+    private static final int AUTO_HOLD_ROW = 24;        // Auto Placed inventory size, levels 0-3
     private static final int MULTIPLIER_ROW = 12;
     private static final int ROW_DODGE = 20;
     private static final int ROW_STAMINA = 21;
@@ -124,12 +126,14 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final int RUN_STAT_HEALTH_REGEN = 10;
     private static final int RUN_STAT_GREED = 11;
     private static final int RUN_STAT_DMG_MULT = 12;
-    // The first 12 stats are offered normally. Dmg multiplier is a rare offer instead.
-    private static final int RUN_STAT_COUNT = 13;
-    private static final int RUN_STAT_COMMON_COUNT = 12;
+    private static final int RUN_STAT_DODGE = 13;
+    // Dmg multiplier is a rare offer instead of a common one. Every other stat is offered normally.
+    private static final int RUN_STAT_COUNT = 14;
+    private static final int[] RUN_STAT_COMMON = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, RUN_STAT_DODGE};
     private static final String[] RUN_STAT_NAMES = {"Attack", "Attack Speed", "Projectile Speed", "Max Health",
             "Max Shield", "Turn Speed", "Crit Chance", "Crit Damage", "Shield Regen", "Regen Delay",
-            "Health Regen", "Greed", "Dmg Multiplier"};
+            "Health Regen", "Greed", "Dmg Multiplier", "Dodge"};
+    private static final float RUN_DODGE_BONUS = 0.10f;        // +10 percentage points of dodge per Dodge stack
     private static final float RUN_DMG_MULT_BONUS = 1.0f;       // +1.0 damage multiplier per Dmg Multiplier stack
     private static final float RARE_DMG_OFFER_CHANCE = 0.05f;   // chance each offer slot shows Dmg Multiplier
     private static final int LEG_BOUNCE = 0;
@@ -195,8 +199,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     public int critDamageLevel = 0;
     public int greedLevel = 0;
     // Consumable upgrades, indexed by consumable (Lightning, Gas, Wall)
-    public final int[] consumableLevel = new int[3];       // power: size, damage, duration, chain
-    public final int[] consumableHoldLevel = new int[3];   // inventory space
+    public final int[] consumableLevel = new int[4];       // power: size, damage, duration, chain (Auto Placed has none)
+    public final int[] consumableHoldLevel = new int[4];   // inventory space, per consumable
+    public boolean autoPlacedUnlocked = false;             // bought in the upgrade shop for 5 million Code Bits
     public int fieldSlotLevel = 0;
     public int dodgeLevel = 0;             // dodge chance: 5% per level
     public int staminaLevel = 0;           // max stamina: +1.5 per level on 100
@@ -206,9 +211,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private int hudSizeIndex = 1;          // 0 small, 1 default, 2 large (SETTINGS > HUD SIZE)
     private float enemyHueShift = 0f;      // current palette shift for regular enemies, eases toward the stage
     private final List<float[]> explodeZones = new ArrayList<>();   // {x, y, timeLeft} from exploding enemies                          // consumables active on the field at once
-    public int codeBits = 0;
+    public long codeBits = 0;               // long: an int wraps negative past about 2.1 billion
     public int statCodes = 0;               // dropped by Mini-Bosses; spent on run stat upgrades, cleared on death
-    private int codeBitsSpent = 0;          // lifetime spend on upgrades, refunded on reset
+    private long codeBitsSpent = 0;         // lifetime spend on upgrades, refunded on reset
     private boolean multiplierUnlocked = false;
 
     // Game state
@@ -319,6 +324,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final long HOLD_DELAY_MS = 350L;    // hold this long before repeat-buying starts
     private static final long HOLD_REPEAT_MS = 110L;   // then buy again this often
     private int holdRow = -1;        // shop row under the finger while it is held
+    private int shopHoldRow = -1;    // consumable shop row held down (repeat-buys)
+    private long shopHoldNextMs = 0L;
     private long holdNextMs = 0L;    // when the next repeat purchase is due
     private int holdBuys = 0;        // purchases made during the current hold
 
@@ -405,6 +412,16 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private final int[] legendaryStacks = new int[LEG_COUNT];      // Main Boss drops this run
     private String bannerText = "";
     private float bannerTimer = 0f;
+    private float buffLineY = 0f;        // baseline of the buff line, eased toward its target each frame
+    private boolean buffLineReady = false;
+    // Combat feedback: X marks where a crit killed something (screen space), dodge shake and text
+    private final List<float[]> critMarks = new ArrayList<>();   // {screenX, screenY, timeLeft, tier}
+    private float dodgeShakeTimer = 0f;
+    private float dodgeTextTimer = 0f;
+    private static final float DODGE_SHAKE_TIME = 0.35f;
+    private static final float DODGE_TEXT_TIME = 0.6f;
+    private static final float CRIT_MARK_TIME = 0.8f;
+    private final Paint critPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint bannerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final List<Enemy> enemies = new ArrayList<>();
     private final Random random = new Random();
@@ -534,15 +551,16 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         healthRegen         = healthRegenLevel == 0 ? 0f : (float) (Math.pow(1.5, healthRegenLevel - 1) / 60.0);
         // Run stat: each stack adds 1 HP/min (flat, since the base is 0)
         healthRegen        += runStatStacks[RUN_STAT_HEALTH_REGEN] / 60f;
-        maxStamina          = STAMINA_BASE + STAMINA_PER_LEVEL * staminaLevel;
+        maxStamina          = (float) (STAMINA_BASE * Math.pow(STAMINA_GROWTH, staminaLevel));
         currentStamina      = maxStamina;
 
         currentHealth = maxHealth;
         currentShield = maxShield;
     }
 
+    // Upgrade levels plus the run stat (Dodge stat code). Capped at 100%.
     private float dodgeChance() {
-        return DODGE_PER_LEVEL * dodgeLevel;
+        return Math.min(1f, DODGE_PER_LEVEL * dodgeLevel + RUN_DODGE_BONUS * runStatStacks[RUN_STAT_DODGE]);
     }
 
     // Stamina a dodge costs: 100 at base, -10 per Dodge Cost upgrade, never below 1
@@ -569,12 +587,14 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         critChanceLevel         = prefs.getInt("critChanceLevel", 0);
         // Saves from v8 allowed up to 100; crit damage now caps at 10
         critDamageLevel         = Math.min(CRIT_DAMAGE_MAX_LEVEL, prefs.getInt("critDamageLevel", 0));
-        codeBits               = prefs.getInt("codeBits", 100); // new saves start with 100 Code Bits
+        // Stored as a long now. Older saves kept an int under "codeBits", which is read as the fallback.
+        codeBits               = prefs.getLong("codeBitsL", prefs.getInt("codeBits", 100)); // new saves start with 100 Code Bits
         statCodes              = prefs.getInt("statCodes", 0);
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < CONS_COUNT; i++) {
             consumableLevel[i]     = prefs.getInt("consLevel_" + i, 0);
             consumableHoldLevel[i] = prefs.getInt("consHold_" + i, 0);
         }
+        autoPlacedUnlocked      = prefs.getBoolean("autoUnlocked", false);
         fieldSlotLevel          = prefs.getInt("fieldSlotLevel", 0);
         dodgeLevel              = prefs.getInt("dodgeLevel", 0);
         staminaLevel            = prefs.getInt("staminaLevel", 0);
@@ -591,8 +611,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             killsByType[i]      = prefs.getInt("kills_" + i, 0);
         }
 
-        if (prefs.contains("codeBitsSpent")) {
-            codeBitsSpent = prefs.getInt("codeBitsSpent", 0);
+        if (prefs.contains("codeBitsSpent") || prefs.contains("codeBitsSpentL")) {
+            codeBitsSpent = prefs.getLong("codeBitsSpentL", prefs.getInt("codeBitsSpent", 0));
         } else {
             // Older saves predate spend tracking: rebuild it from the levels already bought
             codeBitsSpent = 0;
@@ -623,8 +643,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 .putInt("greedLevel", greedLevel)
                 .putInt("critChanceLevel", critChanceLevel)
                 .putInt("critDamageLevel", critDamageLevel)
-                .putInt("codeBits", codeBits)
-                .putInt("codeBitsSpent", codeBitsSpent)
+                .putLong("codeBitsL", codeBits)
+                .putLong("codeBitsSpentL", codeBitsSpent)
                 .putInt("statCodes", statCodes)
                 .putInt("fieldSlotLevel", fieldSlotLevel)
                 .putInt("dodgeLevel", dodgeLevel)
@@ -640,15 +660,16 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         for (int i = 0; i < ENEMY_TYPE_COUNT; i++) {
             ed.putInt("kills_" + i, killsByType[i]);
         }
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < CONS_COUNT; i++) {
             ed.putInt("consLevel_" + i, consumableLevel[i]);
             ed.putInt("consHold_" + i, consumableHoldLevel[i]);
         }
+        ed.putBoolean("autoUnlocked", autoPlacedUnlocked);
         ed.apply();
     }
 
-    private int upgradeCost(int level) {
-        return (int) (25 * Math.pow(1.8, level));
+    private long upgradeCost(int level) {
+        return (long) (25 * Math.pow(1.8, level));
     }
 
     @Override
@@ -708,11 +729,13 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                     break;
                 case MotionEvent.ACTION_UP:
                     touchDown = false;
+                    shopHoldRow = -1;
                     if (showUpgradeScreen) handleDeathSwipe(event.getX(), event.getY());
                     handleTouchUp(true);
                     break;
                 case MotionEvent.ACTION_CANCEL:
                     touchDown = false;
+                    shopHoldRow = -1;
                     handleTouchUp(false);
                     break;
             }
@@ -1166,6 +1189,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private int maxLevel(int row) {
         if (row == CRIT_CHANCE_ROW) return CRIT_CHANCE_MAX_LEVEL;
         if (row == CRIT_DAMAGE_ROW) return CRIT_DAMAGE_MAX_LEVEL;
+        if (row == AUTO_UNLOCK_ROW) return 1;
+        if (row == AUTO_HOLD_ROW) return AUTO_HOLD_MAX_LEVEL;
         if (row >= ROW_CONS_POWER) return CONS_UPGRADE_MAX_LEVEL;
         return 10;
     }
@@ -1176,13 +1201,15 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         return (int) (CONS_UPGRADE_COST_BASE * Math.pow(CONS_UPGRADE_COST_GROWTH, level));
     }
 
-    private int rowCost(int row, int level) {
+    private long rowCost(int row, int level) {
+        if (row == AUTO_UNLOCK_ROW) return AUTO_UNLOCK_COST;
+        if (row == AUTO_HOLD_ROW) return AUTO_HOLD_COST_BASE * (long) Math.pow(10, level);
         if (row >= ROW_CONS_POWER) return consumableUpgradeCost(level);
         if (row == CRIT_CHANCE_ROW || row == CRIT_DAMAGE_ROW) {
             // Crit upgrades use a gentler curve so all 100 levels stay affordable (no integer overflow)
-            return (int) (25 * Math.pow(1.1, level));
+            return (long) (25 * Math.pow(1.1, level));
         }
-        int base = upgradeCost(level);
+        long base = upgradeCost(level);
         return row == GREED_ROW ? base * GREED_COST_MULTIPLIER : base;
     }
 
@@ -1210,6 +1237,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             case ROW_DODGE: return dodgeLevel;
             case ROW_STAMINA: return staminaLevel;
             case ROW_DODGE_COST: return dodgeCostLevel;
+            case AUTO_UNLOCK_ROW: return autoPlacedUnlocked ? 1 : 0;
+            case AUTO_HOLD_ROW: return consumableHoldLevel[CONS_AUTO];
             default: return 0;
         }
     }
@@ -1238,6 +1267,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             case ROW_DODGE: dodgeLevel++; break;
             case ROW_STAMINA: staminaLevel++; break;
             case ROW_DODGE_COST: dodgeCostLevel++; break;
+            case AUTO_HOLD_ROW: consumableHoldLevel[CONS_AUTO]++; break;
         }
     }
 
@@ -1251,8 +1281,21 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             }
             return;
         }
+        if (row == AUTO_UNLOCK_ROW) {
+            if (!autoPlacedUnlocked && codeBits >= AUTO_UNLOCK_COST) {
+                codeBits -= AUTO_UNLOCK_COST;
+                codeBitsSpent += AUTO_UNLOCK_COST;
+                autoPlacedUnlocked = true;
+                saveUpgrades();
+            }
+            return;
+        }
+        if (row == AUTO_HOLD_ROW && !autoPlacedUnlocked) {
+            showBanner("Unlock Auto Placed first");
+            return;
+        }
         int level = rowLevel(row);
-        int cost = rowCost(row, level);
+        long cost = rowCost(row, level);
         if (level < maxLevel(row) && codeBits >= cost) {
             codeBits -= cost;
             codeBitsSpent += cost;
@@ -1282,7 +1325,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         critChanceLevel = 0;
         critDamageLevel = 0;
         multiplierUnlocked = false;
-        for (int i = 0; i < 3; i++) {
+        autoPlacedUnlocked = false;
+        for (int i = 0; i < CONS_COUNT; i++) {
             consumableLevel[i] = 0;
             consumableHoldLevel[i] = 0;
         }
@@ -1403,6 +1447,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     // Threat rises the closer an enemy is to the character and the lower its health is.
     // Internal only: never drawn on screen.
     private float threatScore(Enemy e) {
+        // A Toxic boss that cannot be hurt yet is not a threat
+        if (e.type == Enemy.TYPE_BOSS && e.variant == VARIANT_TOXIC && invulnerable(e)) return 0f;
         float dx = e.x - playerX;
         float dy = e.y - playerY;
         float dist = (float) Math.sqrt(dx * dx + dy * dy);
@@ -1413,6 +1459,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     public void update(float deltaTime) {
         updateShopHold();   // runs in the shop too, so it comes before the round-only early return
+        updateShopRepeat();
         if (bannerTimer > 0f) bannerTimer -= deltaTime;   // counts down in the shop too, so the banner shows above it
         if (showMenu || isGameOver || showUpgradeScreen || paused || tutorialActive || statMenuOpen || shopOpen) return;
 
@@ -1479,6 +1526,16 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         // ===== Exploder zones: enemies inside get a short speed buff =====
         updateExplodeZones(deltaTime);
 
+        // ===== Combat feedback timers: dodge shake and word, crit X marks =====
+        if (dodgeShakeTimer > 0f) dodgeShakeTimer -= deltaTime;
+        if (dodgeTextTimer > 0f) dodgeTextTimer -= deltaTime;
+        Iterator<float[]> markIt = critMarks.iterator();
+        while (markIt.hasNext()) {
+            float[] m = markIt.next();
+            m[2] -= deltaTime;
+            if (m[2] <= 0f) markIt.remove();
+        }
+
         // ===== Enemy palette eases toward the current 3-minute scaling stage =====
         float hueTarget = enemyScaleStage() * ENEMY_HUE_SHIFT_PER_STEP;
         enemyHueShift += (hueTarget - enemyHueShift) * Math.min(1f, ENEMY_HUE_EASE * deltaTime);
@@ -1534,7 +1591,11 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 // and the enemy still disappears as it does on any contact.
                 boolean dodged = currentStamina >= dodgeCost() && dodgeChance() > 0f
                         && random.nextFloat() < dodgeChance();
-                if (dodged) currentStamina -= dodgeCost();
+                if (dodged) {
+                    currentStamina -= dodgeCost();
+                    dodgeShakeTimer = DODGE_SHAKE_TIME;
+                    dodgeTextTimer = DODGE_TEXT_TIME;
+                }
                 float damage = dodged ? 0f : e.damage;
                 // Enemies that went through an exploder zone ignore the player's shield
                 if (currentShield > 0 && !dodged && e.buffTimer <= 0f) {
@@ -1659,14 +1720,22 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 // A shield pool (Colossus) takes the hit before health does
                 // Run Dmg Multiplier stacks add to the combo multiplier and are not reset by taking damage
                 float hitDamage = attackDamage * (damageMultiplier + runStatStacks[RUN_STAT_DMG_MULT] * RUN_DMG_MULT_BONUS);
+                int critTier = 0;   // 1 crit (white X), 2 super (yellow X), 3 hyper (red X)
                 if (random.nextFloat() < critRate()) {
                     hitDamage *= critDamage;
+                    critTier = 1;
                     // Crits feed the combo, like kills do (only once the multiplier is unlocked)
                     if (multiplierUnlocked) damageMultiplier += CRIT_MULTI_STEP;
                 }
                 // Super and hyper crits apply after every other damage modifier
-                if (random.nextFloat() < superCritRate()) hitDamage *= SUPER_CRIT_MULTIPLIER;
-                if (random.nextFloat() < hyperCritRate()) hitDamage *= HYPER_CRIT_MULTIPLIER;
+                if (random.nextFloat() < superCritRate()) {
+                    hitDamage *= SUPER_CRIT_MULTIPLIER;
+                    critTier = 2;
+                }
+                if (random.nextFloat() < hyperCritRate()) {
+                    hitDamage *= HYPER_CRIT_MULTIPLIER;
+                    critTier = 3;
+                }
                 if (hit.shield > 0f) {
                     float absorbed = Math.min(hit.shield, hitDamage);
                     hit.shield -= absorbed;
@@ -1681,6 +1750,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                     projIt.remove();
                 }
                 if (hit.health <= 0) {
+                    if (critTier > 0) spawnCritMark(hit, critTier);
                     registerKill(hit);
                     enemies.remove(hit);
                 }
@@ -1754,6 +1824,13 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 po.put("timeLeft", p.timeLeft);
                 po.put("strikeTimer", p.strikeTimer);
                 po.put("kills", p.kills);
+                po.put("size", p.size);
+                po.put("dmgMult", p.dmgMult);
+                po.put("chainJumps", p.chainJumps);
+                po.put("stored", p.stored);
+                po.put("storedCount", p.storedCount);
+                po.put("fed", p.fed);
+                po.put("childIndex", placedItems.indexOf(p.child));   // -1 when there is no child
                 placed.put(po);
             }
             o.put("placed", placed);
@@ -1853,11 +1930,25 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             if (placed != null) {
                 for (int i = 0; i < placed.length(); i++) {
                     JSONObject po = placed.getJSONObject(i);
-                    placedItems.add(new Placed(po.getInt("type"),
+                    Placed p = new Placed(po.getInt("type"),
                             (float) po.getDouble("x"), (float) po.getDouble("y"),
                             (float) po.getDouble("x2"), (float) po.getDouble("y2"),
                             (float) po.getDouble("timeLeft"), (float) po.getDouble("strikeTimer"),
-                            po.getInt("kills")));
+                            po.getInt("kills"));
+                    p.size = (float) po.optDouble("size", 1.0);
+                    p.dmgMult = (float) po.optDouble("dmgMult", 1.0);
+                    p.chainJumps = po.optInt("chainJumps", 0);
+                    p.stored = po.optInt("stored", -1);
+                    p.storedCount = po.optInt("storedCount", 0);
+                    p.fed = po.optBoolean("fed", false);
+                    placedItems.add(p);
+                }
+                // Link each auto placer to the tower it placed last
+                for (int i = 0; i < placed.length(); i++) {
+                    int childIndex = placed.getJSONObject(i).optInt("childIndex", -1);
+                    if (childIndex >= 0 && childIndex < placedItems.size()) {
+                        placedItems.get(i).child = placedItems.get(childIndex);
+                    }
                 }
             }
 
@@ -1946,6 +2037,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 return "+" + stacks + " HP/min";
             case RUN_STAT_DMG_MULT:
                 return "+" + (stacks * RUN_DMG_MULT_BONUS) + "";
+            case RUN_STAT_DODGE:
+                return "+" + Math.round(RUN_DODGE_BONUS * stacks * 100f) + "% dodge";
             default:
                 return "+" + Math.round(RUN_STAT_BONUS * stacks * 100f) + "%";
         }
@@ -1961,7 +2054,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     // Picks 3 different random stats for the stat menu. Rolled at run start, after a purchase and on load.
     private void rollStatOffers() {
         List<Integer> pool = new ArrayList<>();
-        for (int i = 0; i < RUN_STAT_COMMON_COUNT; i++) pool.add(i);
+        for (int stat : RUN_STAT_COMMON) pool.add(stat);
         Collections.shuffle(pool, random);
         boolean dmgOffered = false;
         for (int i = 0; i < STAT_OFFER_COUNT; i++) {
@@ -2027,7 +2120,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             bossAlive = false;
             grantLegendary(random.nextInt(LEG_COUNT));
         }
-        int reward = Math.round(hit.reward * greedMultiplier);
+        long reward = Math.round(hit.reward * greedMultiplier);
         codeBits += reward;
         if (hit.type == Enemy.TYPE_EXPLODER) spawnExplodeZone(hit);
 
@@ -2062,12 +2155,19 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final int CONS_LIGHTNING = 0;
     private static final int CONS_GAS = 1;
     private static final int CONS_WALL = 2;
-    private static final int CONS_COUNT = 3;
-    private static final String[] CONS_NAMES = {"Lightning Tower", "Gas Tower", "Spiked Wall"};
+    private static final int CONS_AUTO = 3;           // Auto Placed: places itself on the field where enemies crowd
+    private static final int CONS_COUNT = 4;
+    private static final String[] CONS_NAMES = {"Lightning Tower", "Gas Tower", "Spiked Wall", "Auto Placed"};
+    private static final long AUTO_UNLOCK_COST = 5000000L;     // upgrade shop, once
+    private static final long AUTO_PLACED_COST = 1000000L;     // run shop, per item
+    private static final long AUTO_HOLD_COST_BASE = 1000000L;  // level 1 costs this, then x10 per level
+    private static final int AUTO_HOLD_MAX_LEVEL = 3;
+    private static final int AUTO_BASE_HELD = 1;
     private static final String[] CONS_DESCRIPTIONS = {
             "Zaps the nearest enemy every 0.8s. The zap chains once to a nearby enemy. Lasts 5s.",
             "Damages every enemy inside its area each second. Lasts 5s.",
-            "An enemy that touches it dies and counts as a kill. Breaks after 2 kills."};
+            "An enemy that touches it dies and counts as a kill. Breaks after 2 kills.",
+            "Drop it on the field, then drag other towers onto it to store them. It re-places a stored tower each time one decays. It decays when it has none left."};
     private static final int CONS_COST = 1000;
     private static final int CONS_BASE_HELD = 3;      // per type, in the inventory (+1 per hold upgrade)
     private static final int CONS_BASE_PLACED = 3;    // placed at once in a round, all types together (+1 per field upgrade)
@@ -2112,6 +2212,12 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         float size = 1f;     // area / length multiplier, fixed when placed
         float dmgMult = 1f;  // damage multiplier, fixed when placed
         int chainJumps;      // lightning: enemies it can chain to after the first hit
+        // Auto Placed only: the tower type it holds, how many it holds, whether it has been fed,
+        // and the tower it placed last (re-placed when that one decays)
+        int stored = -1;
+        int storedCount = 0;
+        boolean fed = false;
+        Placed child;
 
         Placed(int type, float x, float y, float x2, float y2, float timeLeft, float strikeTimer, int kills) {
             this.type = type;
@@ -2160,7 +2266,13 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     }
 
     private int consumableHoldMax(int type) {
-        return CONS_BASE_HELD + consumableHoldLevel[type];
+        int base = type == CONS_AUTO ? AUTO_BASE_HELD : CONS_BASE_HELD;
+        return base + consumableHoldLevel[type];
+    }
+
+    // Run shop price: Auto Placed costs more than the other consumables
+    private long consumableCost(int type) {
+        return type == CONS_AUTO ? AUTO_PLACED_COST : CONS_COST;
     }
 
     private int fieldSlotsMax() {
@@ -2230,7 +2342,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         Iterator<Placed> it = placedItems.iterator();
         while (it.hasNext()) {
             Placed p = it.next();
-            if (p.type == CONS_WALL) continue;
+            if (p.type == CONS_WALL || p.type == CONS_AUTO) continue;   // walls break on kills; placers are below
             p.timeLeft -= dt;
             if (p.timeLeft <= 0f) {
                 it.remove();
@@ -2255,6 +2367,12 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                     }
                 }
             }
+        }
+
+        // Auto placers re-place their stored tower when the last one they placed is gone.
+        // Done on a copy, because placing adds to and removing takes from the field list.
+        for (Placed a : new ArrayList<>(placedItems)) {
+            if (a.type == CONS_AUTO) updateAutoPlacer(a, dt);
         }
 
         // Spiked wall: an enemy touching it dies and counts as a kill. Two kills and the wall breaks.
@@ -2284,8 +2402,16 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             showBanner("Only " + fieldSlotsMax() + " can be placed at once");
             return;
         }
-        Placed p;
+        consumableInventory[type]--;
+        placedItems.add(makePlaced(type, wx, wy));
+        roundConsumablesPlaced++;
+        saveRun();
+    }
+
+    // Builds a field item with its upgrade levels applied. Used for player drops and for auto placer re-placements.
+    private Placed makePlaced(int type, float wx, float wy) {
         float size = consumableSizeMult(type);
+        Placed p;
         if (type == CONS_WALL) {
             // The wall lies across the line from the player to the drop point, so enemies coming in meet it
             float dx = wx - homeX();
@@ -2296,16 +2422,65 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             float half = WALL_HALF_LENGTH * size;
             p = new Placed(type, wx - tx * half, wy - ty * half,
                     wx + tx * half, wy + ty * half, 0f, 0f, 0);
+        } else if (type == CONS_AUTO) {
+            // The placer itself: it sits on the field until it is fed, then lasts while it has towers
+            p = new Placed(type, wx, wy, wx, wy, CONS_DURATION, 0f, 0);
         } else {
             p = new Placed(type, wx, wy, wx, wy, consumableDuration(type), LIGHT_INTERVAL, 0);
             p.chainJumps = type == CONS_LIGHTNING ? consumableChainCount() : 0;
         }
         p.size = size;
         p.dmgMult = consumableDamageMult(type);
+        return p;
+    }
+
+    // Auto placer, once per frame. While its last tower is up it waits. When that tower is gone it places the
+    // next stored one. If it has nothing stored at that moment, it decays. Before it is ever fed, it decays on its timer.
+    private void updateAutoPlacer(Placed a, float dt) {
+        if (a.child != null && placedItems.contains(a.child)) return;
+        a.child = null;
+        if (a.storedCount > 0) {
+            a.storedCount--;
+            Placed tower = makePlaced(a.stored, a.x, a.y);
+            placedItems.add(tower);
+            a.child = tower;
+            roundConsumablesPlaced++;
+            return;
+        }
+        if (a.fed) {
+            placedItems.remove(a);
+            showBanner("Auto Placed ran out of " + CONS_NAMES[a.stored]);
+            return;
+        }
+        a.timeLeft -= dt;
+        if (a.timeLeft <= 0f) placedItems.remove(a);
+    }
+
+    // Drops a tower from the inventory onto an Auto Placed: it is consumed and stored for re-placing.
+    // An auto placer holds one tower type at a time.
+    private void feedAutoPlacer(Placed a, int type) {
+        if (consumableInventory[type] <= 0) return;
+        if (a.storedCount > 0 && a.stored != type) {
+            showBanner("Auto Placed is holding " + CONS_NAMES[a.stored]);
+            return;
+        }
         consumableInventory[type]--;
-        placedItems.add(p);
-        roundConsumablesPlaced++;
+        a.stored = type;
+        a.storedCount++;
+        a.fed = true;
+        showBanner("Auto Placed stores " + a.storedCount + " " + CONS_NAMES[type]);
         saveRun();
+    }
+
+    // The auto placer under a world position, or null
+    private Placed autoPlacerAt(float wx, float wy) {
+        for (Placed p : placedItems) {
+            if (p.type != CONS_AUTO) continue;
+            float dx = p.x - wx;
+            float dy = p.y - wy;
+            if (dx * dx + dy * dy <= 70f * 70f) return p;
+        }
+        return null;
     }
 
     private void clearConsumables() {
@@ -2337,6 +2512,16 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         if (y < HUD_BOTTOM || y > inventoryPanelRect()[1] || inside(bagButtonRect(), x, y)) return;
         float wx = homeX() + (x - homeX()) / worldZoom;
         float wy = homeY() + (y - homeY()) / worldZoom;
+        // Dropped onto an Auto Placed: the tower is consumed into it instead of placed on the field
+        Placed placer = autoPlacerAt(wx, wy);
+        if (placer != null) {
+            if (type == CONS_AUTO) {
+                showBanner("Auto Placed cannot consume another Auto Placed");
+                return;
+            }
+            feedAutoPlacer(placer, type);
+            return;
+        }
         placeConsumable(type, wx, wy);
     }
 
@@ -2384,7 +2569,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     private float[] consumableShopPanelRect() {
         float top = getHeight() * 0.2f;
-        return new float[]{SHOP_MARGIN, top, getWidth() - SHOP_MARGIN, top + 800f};
+        return new float[]{SHOP_MARGIN, top, getWidth() - SHOP_MARGIN, top + 960f};
     }
 
     private float[] consumableRowRect(int i) {
@@ -2406,7 +2591,12 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     }
 
     private void buyConsumable(int type) {
-        if (codeBits < CONS_COST) {
+        if (type == CONS_AUTO && !autoPlacedUnlocked) {
+            showBanner("Unlock Auto Placed in the upgrade shop first");
+            return;
+        }
+        long cost = consumableCost(type);
+        if (codeBits < cost) {
             showBanner("Not enough Code Bits");
             return;
         }
@@ -2414,18 +2604,21 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             showBanner("Inventory full: " + CONS_NAMES[type]);
             return;
         }
-        codeBits -= CONS_COST;
+        codeBits -= cost;
         consumableInventory[type]++;
         saveUpgrades();
         saveRun();
         showBanner("Bought " + CONS_NAMES[type]);
     }
 
+    // Press a row to buy once. Hold it to keep buying, like the upgrade list.
     private void handleConsumableShopClick(float x, float y) {
         for (int i = 0; i < CONS_COUNT; i++) {
             if (inside(consumableRowRect(i), x, y)) {
                 buttonClickVibe();
                 buyConsumable(i);
+                shopHoldRow = i;
+                shopHoldNextMs = System.currentTimeMillis() + HOLD_DELAY_MS;
                 return;
             }
         }
@@ -2433,6 +2626,15 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             buttonClickVibe();
             shopOpen = false;
         }
+    }
+
+    // Called every frame while the shop is open: a held row keeps buying after a short delay
+    private void updateShopRepeat() {
+        if (!shopOpen || shopHoldRow < 0 || !touchDown) return;
+        long now = System.currentTimeMillis();
+        if (now < shopHoldNextMs) return;
+        buyConsumable(shopHoldRow);
+        shopHoldNextMs = now + HOLD_REPEAT_MS;
     }
 
     private void drawConsumableShop(Canvas canvas) {
@@ -2443,13 +2645,14 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
         drawCenteredText(canvas, "CONSUMABLE SHOP", p[1] + 80f, titlePaint(56f));
         smallText.setTextSize(34f);
-        drawCenteredText(canvas, "Code Bits: " + codeBits + "   Each costs " + CONS_COST, p[1] + 130f, smallText);
+        drawCenteredText(canvas, "Code Bits: " + codeBits, p[1] + 130f, smallText);
 
         for (int i = 0; i < CONS_COUNT; i++) {
             float[] r = consumableRowRect(i);
             canvas.drawRoundRect(r[0], r[1], r[2], r[3], 16f, 16f, pressedAt(r) ? buttonPressedPaint : buttonPaint);
             textPaint.setTextSize(40f);
-            canvas.drawText(CONS_NAMES[i], r[0] + 30f, r[1] + 52f, textPaint);
+            String title = CONS_NAMES[i] + (i == CONS_AUTO && !autoPlacedUnlocked ? " (locked)" : "   " + consumableCost(i) + " Code Bits");
+            canvas.drawText(title, r[0] + 30f, r[1] + 52f, textPaint);
             textPaint.setTextSize(42f);
             smallText.setTextSize(28f);
             String owned = "Owned " + consumableInventory[i] + "/" + consumableHoldMax(i);
@@ -2507,6 +2710,14 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             gasPaint.setAlpha(255);
             towerPaint.setColor(0xFF7CB342);
             canvas.drawCircle(cx, cy, 12f * scale, towerPaint);
+        } else if (type == CONS_AUTO) {
+            towerPaint.setColor(0xFF26C6DA);
+            canvas.drawCircle(cx, cy, 18f * scale, towerPaint);
+            lightningPaint.setStyle(Paint.Style.STROKE);
+            lightningPaint.setStrokeWidth(4f * scale);
+            lightningPaint.setColor(0xFFB2EBF2);
+            canvas.drawCircle(cx, cy, 28f * scale, lightningPaint);
+            lightningPaint.setStyle(Paint.Style.FILL);
         } else {
             wallPaint.setStyle(Paint.Style.STROKE);
             wallPaint.setStrokeWidth(8f * scale);
@@ -2557,6 +2768,24 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 gasPaint.setAlpha(255);
                 towerPaint.setColor(0xFF7CB342);
                 canvas.drawCircle(p.x, p.y, 18f, towerPaint);
+            } else if (p.type == CONS_AUTO) {
+                // Auto placer: cyan hub, a ring, the stored tower's icon above it and the count
+                towerPaint.setColor(0xFF26C6DA);
+                canvas.drawCircle(p.x, p.y, 20f, towerPaint);
+                lightningPaint.setStyle(Paint.Style.STROKE);
+                lightningPaint.setStrokeWidth(3f);
+                lightningPaint.setColor(0xFFB2EBF2);
+                lightningPaint.setAlpha(170);
+                canvas.drawCircle(p.x, p.y, 30f, lightningPaint);
+                lightningPaint.setAlpha(255);
+                lightningPaint.setStyle(Paint.Style.FILL);
+                if (p.storedCount > 0 && p.stored >= 0) {
+                    drawConsumableIcon(canvas, p.stored, p.x, p.y - 46f, 0.6f);
+                }
+                smallText.setTextSize(26f);
+                smallText.setColor(COLOR_TEXT);
+                String count = "x" + p.storedCount;
+                canvas.drawText(count, p.x - smallText.measureText(count) / 2f, p.y + 52f, smallText);
             } else {
                 wallPaint.setStyle(Paint.Style.STROKE);
                 wallPaint.setStrokeWidth(2f * WALL_THICKNESS);
@@ -2625,6 +2854,14 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
     // Shows the run drops under the HUD, plus a short banner when something new drops
     private void drawRunDrops(Canvas canvas) {
+        // Buff line: sits in the inventory's spot when closed, and moves above the panel when it is open
+        float target = inventoryOpen ? inventoryPanelRect()[1] - 36f : inventoryPanelRect()[1] + 14f;
+        if (!buffLineReady) {
+            buffLineY = target;
+            buffLineReady = true;
+        } else {
+            buffLineY += (target - buffLineY) * 0.2f;
+        }
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < LEG_COUNT; i++) {
             if (legendaryStacks[i] > 0) sb.append(LEG_NAMES[i]).append(" x").append(legendaryStacks[i]).append("   ");
@@ -2637,15 +2874,42 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         if (sb.length() > 0) {
             smallText.setTextSize(24f * hudTextScale());
             smallText.setColor(COLOR_TEXT);
-            canvas.drawText(sb.toString().trim(), 32f, 152f, smallText);
+            canvas.drawText(sb.toString().trim(), 32f, buffLineY, smallText);
         }
         String synergies = synergyList();
         if (!synergies.isEmpty()) {
             smallText.setTextSize(24f * hudTextScale());
             smallText.setColor(Color.parseColor("#FFB74D"));
-            canvas.drawText("Synergy: " + synergies, 32f, 180f, smallText);
+            canvas.drawText("Synergy: " + synergies, 32f, buffLineY + 28f, smallText);
             smallText.setColor(COLOR_TEXT);
         }
+    }
+
+    // A crit that kills leaves an X where the enemy died, in screen space. If it died off screen,
+    // the X goes on the screen edge nearest to where it died.
+    private void spawnCritMark(Enemy e, int tier) {
+        float sx = homeX() + (e.x - homeX()) * worldZoom;
+        float sy = homeY() + (e.y - homeY()) * worldZoom;
+        float pad = 40f;
+        sx = Math.max(pad, Math.min(getWidth() - pad, sx));
+        sy = Math.max(pad, Math.min(getHeight() - pad, sy));
+        critMarks.add(new float[]{sx, sy, CRIT_MARK_TIME, tier});
+    }
+
+    // White X for a crit, yellow for a super crit, red for a hyper crit. Fades out.
+    private void drawCritMarks(Canvas canvas) {
+        critPaint.setStyle(Paint.Style.STROKE);
+        critPaint.setStrokeWidth(8f);
+        critPaint.setStrokeCap(Paint.Cap.ROUND);
+        for (float[] m : critMarks) {
+            int tier = (int) m[3];
+            critPaint.setColor(tier >= 3 ? 0xFFFF1744 : tier == 2 ? 0xFFFFEB3B : 0xFFFFFFFF);
+            critPaint.setAlpha((int) (255 * Math.max(0f, m[2] / CRIT_MARK_TIME)));
+            float s = 24f;
+            canvas.drawLine(m[0] - s, m[1] - s, m[0] + s, m[1] + s, critPaint);
+            canvas.drawLine(m[0] + s, m[1] - s, m[0] - s, m[1] + s, critPaint);
+        }
+        critPaint.setAlpha(255);
     }
 
     // Shop and purchase banner. Drawn last in drawScene so it sits above the darkened shop overlays.
@@ -2654,7 +2918,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         bannerPaint.setColor(Color.parseColor("#FFB74D"));
         bannerPaint.setTextSize(40f * hudTextScale());
         bannerPaint.setFakeBoldText(true);
-        canvas.drawText(bannerText, (getWidth() - bannerPaint.measureText(bannerText)) / 2f, 210f, bannerPaint);
+        // Fades out over the last second so a banner does not cut off abruptly
+        bannerPaint.setAlpha((int) (255 * Math.min(1f, bannerTimer / 1f)));
+        canvas.drawText(bannerText, (getWidth() - bannerPaint.measureText(bannerText)) / 2f, 236f, bannerPaint);
+        bannerPaint.setAlpha(255);
     }
 
     // Returns the fraction t in [0,1] of segment A->B where it first enters a circle
@@ -3039,10 +3306,19 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         canvas.save();
         canvas.scale(worldZoom, worldZoom, homeX(), homeY());
 
-        // Player
-        canvas.drawCircle(playerX, playerY, playerRadius, playerPaint);
+        // Player: shakes briefly after a dodge
+        float shakeX = 0f;
+        float shakeY = 0f;
+        if (dodgeShakeTimer > 0f) {
+            float k = dodgeShakeTimer / DODGE_SHAKE_TIME;
+            shakeX = (float) Math.sin(dodgeShakeTimer * 70f) * 6f * k;
+            shakeY = (float) Math.cos(dodgeShakeTimer * 55f) * 4f * k;
+        }
+        float drawX = playerX + shakeX;
+        float drawY = playerY + shakeY;
+        canvas.drawCircle(drawX, drawY, playerRadius, playerPaint);
         if (currentShield > 0) {
-            canvas.drawCircle(playerX, playerY, playerRadius + 12f, shieldPaint);
+            canvas.drawCircle(drawX, drawY, playerRadius + 12f, shieldPaint);
         }
         drawAimTriangle(canvas);
 
@@ -3144,6 +3420,17 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         canvas.drawText(fireLabel, (fire[0] + fire[2] - fireText.measureText(fireLabel)) / 2f,
                 (fire[1] + fire[3]) / 2f + fireText.getTextSize() / 3f, fireText);
         fireText.setTextSize((firePressed ? 42f : 48f) * hudButtonScale());
+
+        // Crit X marks and the dodge word sit over the world, under the menus and shop overlays
+        drawCritMarks(canvas);
+        if (dodgeTextTimer > 0f) {
+            smallText.setTextSize(26f);
+            smallText.setColor(COLOR_TEXT);
+            smallText.setAlpha((int) (255 * Math.max(0f, dodgeTextTimer / DODGE_TEXT_TIME)));
+            String word = "DODGE";
+            canvas.drawText(word, homeX() - smallText.measureText(word) / 2f, homeY() - playerRadius - 26f, smallText);
+            smallText.setAlpha(255);
+        }
 
         if (inventoryOpen) drawInventory(canvas);
         drawItemGhost(canvas);
@@ -3493,7 +3780,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private void drawHud(Canvas canvas) {
         float w = getWidth();
         float right = w - 32f;
-        canvas.drawRoundRect(12f, 12f, w - 12f, 130f, 18f, 18f, hudBgPaint);
+        canvas.drawRoundRect(12f, 12f, w - 12f, 152f, 18f, 18f, hudBgPaint);
 
         float barW = Math.min(380f, w * 0.32f);
         String hpLabel = "HP " + (int) currentHealth + "/" + (int) maxHealth;
@@ -3518,7 +3805,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         smallText.setTextSize(24f * hudTextScale());
         int seconds = (int) gameTime;
         String timeInfo = String.format(Locale.US, "Time %d:%02d   Enemy x%.1f", seconds / 60, seconds % 60, enemyMultiplier());
-        canvas.drawText(timeInfo, 32f, 116f, smallText);
+        canvas.drawText(timeInfo, 32f, 142f, smallText);
 
         String status;
         if (bossAlive) {
@@ -3531,7 +3818,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             status = nextSpawnLabel();
             smallText.setColor(COLOR_TEXT);
         }
-        canvas.drawText(status, right - smallText.measureText(status), 116f, smallText);
+        canvas.drawText(status, right - smallText.measureText(status), 142f, smallText);
         smallText.setColor(COLOR_TEXT);
         smallText.setTextSize(26f * hudTextScale());
     }
@@ -3802,6 +4089,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             case ROW_DODGE: return "DODGE";
             case ROW_STAMINA: return "STAMINA";
             case ROW_DODGE_COST: return "DODGE COST";
+            case AUTO_UNLOCK_ROW: return "AUTO PLACED";
+            case AUTO_HOLD_ROW: return "AUTO PLACED SLOTS";
             default: return "";
         }
     }
@@ -3828,8 +4117,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             case ROW_CONS_HOLD + 2: return "Holds " + consumableHoldMax(CONS_WALL);
             case ROW_FIELD_SLOTS: return "On field " + fieldSlotsMax();
             case ROW_DODGE: return String.format(Locale.US, "Chance: %d%%", Math.round(dodgeChance() * 100f));
-            case ROW_STAMINA: return "Max stamina: " + String.format(Locale.US, "%.1f", STAMINA_BASE + STAMINA_PER_LEVEL * staminaLevel);
+            case ROW_STAMINA: return "Max stamina: " + String.format(Locale.US, "%.0f", STAMINA_BASE * Math.pow(STAMINA_GROWTH, staminaLevel));
             case ROW_DODGE_COST: return "Dodge costs " + (int) dodgeCost();
+            case AUTO_UNLOCK_ROW: return "Unlocks Auto Placed in the run shop";
+            case AUTO_HOLD_ROW: return "Holds " + consumableHoldMax(CONS_AUTO);
             default: return "";
         }
     }

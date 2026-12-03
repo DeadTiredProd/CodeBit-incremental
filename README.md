@@ -94,6 +94,7 @@ Drops last for one run only. They are cleared when the run ends, so the next run
 | Health Regen      | +1 HP per minute (flat) |
 | Greed             | +25% Code Bits per kill |
 | Dmg Multiplier    | +1.0 damage multiplier. Rare: each offer slot has a 5% chance to show it, at most one per menu |
+| Dodge             | +10 percentage points of dodge chance per stack (see **Dodge** below) |
 
 Stat Codes and run stat boosts are lost when you die.
 
@@ -130,8 +131,13 @@ Tap the **bag** button (top right) to open the inventory. Press an item, drag it
 | Lightning Tower | Zaps the nearest enemy within 280px every 0.8s. The zap chains once to the nearest enemy within 200px. Each zap does 2x your damage. | 5s |
 | Gas Tower       | Damages every enemy within 210px each second, at 0.6x your damage per second. | 5s |
 | Spiked Wall     | A 260px wall across the line from you to where you dropped it. An enemy that touches it dies and counts as a kill. Breaks after 2 kills. | Until broken |
+| Auto Placed     | Drop it on the field to place an auto placer. Drag other towers (Lightning, Gas, Spiked Wall) onto it to store them; each one is consumed. The placer re-places one stored tower each time the last one it placed decays. When it has none left at that moment, it decays. It cannot consume another Auto Placed. An unfed placer decays after 5s. Costs 1,000,000 Code Bits in the run shop. Unlock it in the upgrade shop for 5,000,000 Code Bits. | Per tower |
 
 Kills from consumables give the same rewards as a shot kill.
+
+**Feedback:** a crit that kills leaves an X where the enemy died (white for crit, yellow for super crit, red for hyper crit). If the enemy died off screen, the X sits on the screen edge nearest to where it died. A successful dodge shakes your character and shows **DODGE** above it.
+
+**Dodge:** a contact hit can be dodged. Dodge chance comes from the Dodge upgrade (5% per level, max 50%) plus the Dodge stat code (+10 points per stack). A dodge needs at least the dodge cost in stamina, and it costs that much stamina when it succeeds. The enemy still disappears.
 
 **Consumable upgrades** (UPGRADE SHOP, after death). Each row goes up to level 10. Costs rise with each level (400 Code Bits, then x1.6 per level).
 
@@ -160,7 +166,7 @@ Each consumable has its own hold upgrade, so the three inventories grow separate
 | Crit Chance         | 0%         | Chance each hit is a critical hit (+1% per level, max level 100) |
 | Crit Damage         | 2.0x       | Damage multiplier on a critical hit (+1x per level, max level 10 = 12x) |
 | Dodge               | 0%         | Chance a contact hit is dodged (+5% per level, max level 10 = 50%). Needs enough stamina; the enemy still disappears |
-| Stamina             | 100        | Stamina pool (+1.5 per level, max level 10 = 115). Dodges spend it and it regenerates at 20 per second |
+| Stamina             | 100        | Stamina pool (x1.5 per level, max level 10). Dodges spend it and it regenerates at 20 per second |
 | Dodge Cost          | 100        | Stamina one dodge costs (-10 per level, minimum 1 at level 10) |
 
 - Greed costs 5× the normal upgrade price for the same level
