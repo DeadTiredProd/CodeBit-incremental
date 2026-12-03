@@ -139,6 +139,8 @@ Kills from consumables give the same rewards as a shot kill.
 
 **Dodge:** a contact hit can be dodged. Dodge chance comes from the Dodge upgrade (5% per level, max 50%) plus the Dodge stat code. Each Dodge stat code adds less than the one before, and the stat code's total approaches 49% without reaching it, so dodge chance never reaches 100%. A dodge needs at least the dodge cost in stamina, and it costs that much stamina when it succeeds. The enemy still disappears.
 
+**UNLOCK ALL** (UPGRADE SHOP, after death) unlocks Auto Placed, the Damage Multiplier and the cosmetics shop at no cost. Upgrade levels are not changed.
+
 **Consumable upgrades** (UPGRADE SHOP, after death). Each row goes up to level 10. Costs rise with each level (400 Code Bits, then x1.6 per level).
 
 | Upgrade | Per level |
@@ -190,6 +192,7 @@ Non-circle player shapes turn to face your aim. **SETTINGS > COSMETIC AIM SPIN**
 ## Controls
 
 - Fully automatic combat
+- **SETTINGS > RESET ACCOUNT:** resets the account to as if it was a fresh install. A warning comes first, and nothing is reset until you tap **YES, RESET EVERYTHING**. It sets Code Bits to 0, resets all upgrades (spent Code Bits are not refunded), relocks all cosmetics, erases high scores, and clears the saved run and device settings.
 - **SETTINGS > HUD SIZE:** SMALL, DEFAULT (the original size) or LARGE. Text and buttons scale separately.
 - **PAUSE > NEW RUN:** ends the current run now. It takes you to the end-of-round screen with that run's stats, the same as a death.
 - **FIRE:** hold to shoot. Tap to turn **AUTO** on or off. AUTO keeps firing after you let go, and stays on when a menu is open.

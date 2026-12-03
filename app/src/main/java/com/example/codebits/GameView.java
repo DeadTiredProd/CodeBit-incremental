@@ -155,6 +155,15 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final float SHOP_MARGIN = 40f;
     private static final float SHOP_HEADER_H = 180f;
     private static final float SHOP_FOOTER_H = 160f;
+    private static final float SHOP_UNLOCK_BAR_H = 80f;   // UNLOCK ALL bar on the death shop
+    private static final String RESET_WARNING_TEXT =
+            "This resets your account to as if it was a fresh install.\n"
+            + "All progress will be reset.\n"
+            + "All Code Bits will be set to 0.\n"
+            + "All upgrades will be reset, and Code Bits spent on them will not be refunded.\n"
+            + "All cosmetics will relock.\n"
+            + "All high scores will be erased.\n"
+            + "This cannot be undone.";
     private static final float SECTION_HEADER_H = 56f;   // STATS section heading height
 
     // Menu palette: deep blue base with warm amber for titles, borders and main actions.
@@ -225,6 +234,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private boolean showStats = false;          // stats screen inside the main menu
     private boolean showCharacter = false;
     private boolean showCosmetics = false;      // cosmetics screen (shape and colour of the player)
+    private boolean showResetWarning = false;   // settings: the account reset warning is up
     private boolean cosmeticsUnlocked = false;  // the cosmetics shop itself must be bought first
     private int shapeOwned = 1 << PLAYER_SHAPE_CIRCLE;                 // bit per shape bought
     private int colorOwned = 1 << PLAYER_COLOR_BLUE;                   // bit per colour bought
@@ -998,8 +1008,15 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private float[] settingsReplayRect()  { return menuButtonRect(settingsTop() + 150f); }
     private float[] settingsHudSizeRect() { return menuButtonRect(settingsTop() + 300f); }
     private float[] settingsRotateRect()  { return menuButtonRect(settingsTop() + 450f); }
-    private float[] settingsUpdateRect()  { return menuButtonRect(settingsTop() + 600f); }
-    private float[] settingsBackRect()    { return menuButtonRect(settingsTop() + 850f); }
+    private float[] settingsResetRect()   { return menuButtonRect(settingsTop() + 600f); }
+    private float[] settingsUpdateRect()  { return menuButtonRect(settingsTop() + 750f); }
+    private float[] settingsBackRect()    { return menuButtonRect(settingsTop() + 1000f); }
+    // Reset warning: CONFIRM and CANCEL, drawn below the warning text
+    private float[] resetConfirmRect()    { return wideButtonRect(getHeight() * 0.70f); }
+    private float[] resetCancelRect()     { return wideButtonRect(getHeight() * 0.70f + 150f); }
+    private float[] wideButtonRect(float top) {
+        return new float[]{getWidth() * 0.1f, top, getWidth() * 0.9f, top + 120f};
+    }
     // Stats screen
     private float[] statsBackRect()       { return menuButtonRect(getHeight() * 0.82f); }
     // Character screen: RESET sits inside the shop border, BACK sits below it
@@ -1130,6 +1147,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     }
 
     private void handleDeathShopClick(float x, float y) {
+        if (deathPage == 0 && inside(unlockAllRect(), x, y)) {
+            if (!allFeaturesUnlocked()) unlockAllFeatures();
+            return;
+        }
         if (inside(shopFooterRect(), x, y)) {
             showUpgradeScreen = false;
             restartRun();
@@ -1137,7 +1158,18 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     }
 
     private void handleSettingsClick(float x, float y) {
-        if (inside(settingsToggleRect(), x, y)) {
+        if (showResetWarning) {
+            // The warning takes all touches. Only CONFIRM resets anything.
+            if (inside(resetConfirmRect(), x, y)) {
+                resetAllProgress();
+            } else if (inside(resetCancelRect(), x, y)) {
+                showResetWarning = false;
+            }
+            return;
+        }
+        if (inside(settingsResetRect(), x, y)) {
+            showResetWarning = true;
+        } else if (inside(settingsToggleRect(), x, y)) {
             vibrationEnabled = !vibrationEnabled;
             saveUpgrades();
         } else if (inside(settingsReplayRect(), x, y)) {
@@ -1296,7 +1328,30 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     // Scrollable area for the upgrade rows, between the header and the footer
     private float[] listViewportRect() {
         float[] p = shopPanelRect();
-        return new float[]{p[0] + 10f, p[1] + SHOP_HEADER_H, p[2] - 10f, p[3] - SHOP_FOOTER_H};
+        // The death shop has an UNLOCK ALL bar above the list
+        float bar = showUpgradeScreen ? SHOP_UNLOCK_BAR_H : 0f;
+        return new float[]{p[0] + 10f, p[1] + SHOP_HEADER_H + bar, p[2] - 10f, p[3] - SHOP_FOOTER_H};
+    }
+
+    // UNLOCK ALL bar on the death shop, between the header and the list
+    private float[] unlockAllRect() {
+        float top = shopPanelRect()[1] + SHOP_HEADER_H + 8f;
+        return new float[]{SHOP_MARGIN + 30f, top, getWidth() - SHOP_MARGIN - 30f, top + SHOP_UNLOCK_BAR_H - 16f};
+    }
+
+    private boolean allFeaturesUnlocked() {
+        return autoPlacedUnlocked && multiplierUnlocked && cosmeticsUnlocked;
+    }
+
+    // Unlocks the features that normally cost Code Bits to unlock: Auto Placed, the Damage Multiplier and the
+    // cosmetics shop. No Code Bits are spent, and upgrade levels are not changed.
+    private void unlockAllFeatures() {
+        autoPlacedUnlocked = true;
+        multiplierUnlocked = true;
+        cosmeticsUnlocked = true;
+        buttonClickVibe();
+        showBanner("All features unlocked");
+        saveUpgrades();
     }
 
     private float maxListScroll() {
@@ -4605,7 +4660,12 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     }
 
     private void drawSettings(Canvas canvas) {
+        if (showResetWarning) {
+            drawResetWarning(canvas);
+            return;
+        }
         drawCenteredText(canvas, "SETTINGS", getHeight() * 0.22f, titlePaint(72f));
+        drawButton(canvas, settingsResetRect(), "RESET ACCOUNT");
 
         drawButton(canvas, settingsToggleRect(), "VIBRATION: " + (vibrationEnabled ? "ON" : "OFF"));
         drawButton(canvas, settingsReplayRect(), "REPLAY TUTORIAL");
@@ -4617,6 +4677,47 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             drawCenteredText(canvas, updateStatus, settingsUpdateRect()[3] + 50f, smallText);
         }
         drawButton(canvas, settingsBackRect(), "BACK");
+    }
+
+    // The warning shown before an account reset. Nothing is reset until CONFIRM is tapped.
+    private void drawResetWarning(Canvas canvas) {
+        drawCenteredText(canvas, "RESET ACCOUNT?", getHeight() * 0.22f, titlePaint(64f));
+        smallText.setTextSize(34f);
+        float y = getHeight() * 0.22f + 100f;
+        for (String line : wrapText(RESET_WARNING_TEXT, getWidth() - 160f, smallText)) {
+            canvas.drawText(line, 80f, y, smallText);
+            y += 46f;
+        }
+        drawPrimaryButton(canvas, resetConfirmRect(), "YES, RESET EVERYTHING");
+        drawButton(canvas, resetCancelRect(), "CANCEL");
+    }
+
+    // Puts the account back to a fresh install: every saved value is cleared, then the defaults are loaded.
+    // Code Bits are then set to 0 (the warning says so). The device settings are cleared too.
+    private void resetAllProgress() {
+        roundActive = false;
+        isGameOver = false;
+        showUpgradeScreen = false;
+        paused = false;
+        showMenu = true;
+        showSettings = false;
+        showStats = false;
+        showCharacter = false;
+        showCosmetics = false;
+        showResetWarning = false;
+        statMenuOpen = false;
+        shopOpen = false;
+        inventoryOpen = false;
+        tutorialActive = false;
+        clearRunDrops();
+        clearConsumables();
+        statCodes = 0;
+        clearSavedRun();
+        getContext().getSharedPreferences("codebits_save", Context.MODE_PRIVATE).edit().clear().apply();
+        loadUpgrades();   // now every value is its default
+        codeBits = 0;
+        saveUpgrades();
+        showBanner("Account reset");
     }
 
     private void drawStats(Canvas canvas) {
@@ -4745,6 +4846,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             smallText.setTextSize(28f);
             drawCenteredText(canvas, "Last round kills: " + roundKills + "   Best: " + highscore, top + 160f, smallText);
             textPaint.setTextSize(42f);
+            drawButton(canvas, unlockAllRect(), allFeaturesUnlocked() ? "ALL UNLOCKED" : "UNLOCK ALL");
             drawUpgradeList(canvas);
         } else {
             drawDeathStats(canvas, top);
