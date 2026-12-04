@@ -1442,8 +1442,14 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         return Math.max(0f, content - (v[3] - v[1]));
     }
 
+    // Display order of the upgrade list. Accuracy sits just below Shield (slot 2); rows 2 to 24 move down one slot.
+    private static int rowSlot(int row) {
+        if (row == ACCURACY_ROW) return 2;
+        return row >= 2 && row < ACCURACY_ROW ? row + 1 : row;
+    }
+
     private float upgradeRowTop(int row) {
-        return listViewportRect()[1] + row * (ROW_HEIGHT + ROW_GAP) - listScroll;
+        return listViewportRect()[1] + rowSlot(row) * (ROW_HEIGHT + ROW_GAP) - listScroll;
     }
 
     // Returns the upgrade row under y (inside the visible list), or -1
@@ -4938,12 +4944,12 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         String[] charLeft = {
                 "HP: " + (int) maxHealth,
                 "Shield: " + (int) maxShield,
+                String.format("Accuracy: %d%%", Math.round(accuracy * 100f)),
                 "DMG: " + (int) attackDamage,
                 String.format("APS: %.1f", attackSpeed),
                 "Turn speed: " + Math.round(movementSpeed / playerRadius * 180f / Math.PI) + " deg/s",
                 String.format("Crit chance: %d%%", Math.round(critChance * 100f)),
                 String.format("Crit damage: x%.1f", critDamage),
-                String.format("Accuracy: %d%%", Math.round(accuracy * 100f)),
         };
         String[] charRight = {
                 String.format("Shield regen: %.1f/s", shieldRegen),

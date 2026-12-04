@@ -162,6 +162,7 @@ Each consumable has its own hold upgrade, so the three inventories grow separate
 |---------------------|------------|-----------------------------------------------------|
 | Health              | 100        | Maximum hit points                                  |
 | Shield              | 40         | Maximum shield points                               |
+| Accuracy            | 50%        | Accuracy (+1 point per level, max level 50 = 100%). Below 100% shots deviate; above it, splitter streams converge |
 | Attack              | 12         | Damage per projectile                               |
 | Attack Speed        | 1.0        | Attacks per second                                  |
 | Projectile Speed    | 600        | How fast player projectiles travel                  |
@@ -173,7 +174,6 @@ Each consumable has its own hold upgrade, so the three inventories grow separate
 | Dodge               | 0%         | Chance a contact hit is dodged (+5% per level, max level 10 = 50%). Needs enough stamina; the enemy still disappears |
 | Stamina             | 100        | Stamina pool (x1.5 per level, max level 10). Dodges spend it and it regenerates at 20 per second |
 | Dodge Cost          | 100        | Stamina one dodge costs (-10 per level, minimum 1 at level 10) |
-| Accuracy            | 50%        | Accuracy (+1 point per level, max level 50 = 100%). Below 100% shots deviate; above it, splitter streams converge |
 
 - Greed costs 5× the normal upgrade price for the same level
 - Crit Chance goes up to level 100 and Crit Damage up to level 10. Both use a gentler cost curve
