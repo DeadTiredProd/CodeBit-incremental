@@ -89,14 +89,15 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final float ENEMY_MULT_PER_BOSS = 0.5f;
 
     // Upgrade shop rows
-    private static final int UPGRADE_ROWS = 25;
+    private static final int UPGRADE_ROWS = 26;
     private static final int AUTO_UNLOCK_ROW = 23;      // one-time unlock of the Auto Placer consumable
     private static final int AUTO_HOLD_ROW = 24;        // Auto Placer inventory size, levels 0-3
+    private static final int ACCURACY_ROW = 25;         // Accuracy shop upgrade: +1 point per level up to 100%
     private static final int MULTIPLIER_ROW = 12;
     // Rows for UNLOCK ALL: character stats (health through crit damage), consumable power and hold upgrades,
     // field slots, then dodge, stamina and dodge cost. Excludes the Damage Multiplier and Auto Placer.
     private static final int[] STAT_UPGRADE_ROWS = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
-            13, 14, 15, 16, 17, 18, 19, 20, 21, 22, AUTO_HOLD_ROW};
+            13, 14, 15, 16, 17, 18, 19, 20, 21, 22, AUTO_HOLD_ROW, ACCURACY_ROW};
     private static final int ROW_DODGE = 20;
     private static final int ROW_STAMINA = 21;
     private static final int ROW_DODGE_COST = 22;
@@ -147,6 +148,11 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     // up to ACCURACY_MAX_DEVIATION_DEG either side at 0%. Above 100% the excess pulls splitter streams together.
     private static final float ACCURACY_BASE = 0.5f;
     private static final float ACCURACY_MAX_DEVIATION_DEG = 30f;
+    // Accuracy shop row: each level adds 1 point (0.01). Base 50% plus 50 levels reaches 100%.
+    private static final float ACCURACY_SHOP_STEP = 0.01f;
+    private static final int ACCURACY_SHOP_MAX_LEVEL = 50;
+    private static final float ACCURACY_COST_BASE = 100f;
+    private static final float ACCURACY_COST_GROWTH = 1.12f;
     private static final float RUN_DODGE_BONUS = 0.10f;        // +10 percentage points of dodge per Dodge stack
     private static final float RUN_DMG_MULT_BONUS = 1.0f;       // +1.0 damage multiplier per Dmg Multiplier stack
     private static final float RARE_DMG_OFFER_CHANCE = 0.05f;   // chance each offer slot shows Dmg Multiplier
@@ -211,6 +217,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     public int healthRegenLevel = 0;
     public int movementSpeedLevel = 0;
     public int critChanceLevel = 0;
+    public int accuracyLevel = 0;           // Accuracy shop row: 0 to ACCURACY_SHOP_MAX_LEVEL
     public int critDamageLevel = 0;
     public int greedLevel = 0;
     // Consumable upgrades, indexed by consumable (Lightning, Gas, Wall)
@@ -264,6 +271,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private float aimScreenX, aimScreenY;                              // where that finger is (screen pixels)
     int gameSpeedStep = 0;                                     // settings slider: -2..2, speed = 3^(step/2)
     boolean settingsSliderDragging = false;                    // the game speed slider is being dragged
+    boolean damageSliderDragging = false;                      // the damage indicator slider is being dragged
     private boolean statAutoSelect = false;                            // stat codes are spent on a random offer automatically
     private int statHoldPointerId = -1;                                // finger pressing the STAT button, or -1
     private long statHoldStartMs = 0L;                                 // when that press started
@@ -606,7 +614,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         // Crit chance: each stack adds +25 percentage points. Values above 100% become super and hyper crit.
         critChance         += RUN_STAT_BONUS * runStatStacks[RUN_STAT_CRIT_CHANCE];
         // Accuracy: base plus 25 percentage points per stack
-        accuracy            = ACCURACY_BASE + RUN_STAT_BONUS * runStatStacks[RUN_STAT_ACCURACY];
+        accuracy            = ACCURACY_BASE + ACCURACY_SHOP_STEP * accuracyLevel
+                              + RUN_STAT_BONUS * runStatStacks[RUN_STAT_ACCURACY];
         // Starts at 0; first upgrade gives 1 HP/min, then ×1.5 per level like the other stats.
         // Stored per second for the update loop (÷60).
         healthRegen         = healthRegenLevel == 0 ? 0f : (float) (Math.pow(1.5, healthRegenLevel - 1) / 60.0);
@@ -652,6 +661,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         movementSpeedLevel      = prefs.getInt("movementSpeedLevel", 0);
         greedLevel              = prefs.getInt("greedLevel", 0);
         critChanceLevel         = prefs.getInt("critChanceLevel", 0);
+        accuracyLevel           = Math.max(0, Math.min(ACCURACY_SHOP_MAX_LEVEL, prefs.getInt("accuracyLevel", 0)));
         // Saves from v8 allowed up to 100; crit damage now caps at 10
         critDamageLevel         = Math.min(CRIT_DAMAGE_MAX_LEVEL, prefs.getInt("critDamageLevel", 0));
         // Stored as a long now. Older saves kept an int under "codeBits", which is read as the fallback.
@@ -746,6 +756,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 .putInt("movementSpeedLevel", movementSpeedLevel)
                 .putInt("greedLevel", greedLevel)
                 .putInt("critChanceLevel", critChanceLevel)
+                .putInt("accuracyLevel", accuracyLevel)
                 .putInt("critDamageLevel", critDamageLevel)
                 .putBoolean("cbWrapFixed", true)
                 .putLong("codeBitsL", codeBits)
@@ -852,6 +863,11 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                         settingsSliderDragging = true;
                         settings.setGameSpeedFromX(event.getX());
                     }
+                    if (showSettings && (showMenu || paused) && !showResetWarning
+                            && inside(settings.settingsDamageRect(), event.getX(), event.getY())) {
+                        damageSliderDragging = true;
+                        settings.setDamageModeFromX(event.getX());
+                    }
                     handleTouchDown(event.getX(), event.getY());
                     break;
                 case MotionEvent.ACTION_MOVE:
@@ -866,6 +882,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                         }
                     }
                     if (settingsSliderDragging) settings.setGameSpeedFromX(event.getX());
+                    if (damageSliderDragging) settings.setDamageModeFromX(event.getX());
                     break;
                 case MotionEvent.ACTION_UP:
                     touchDown = false;
@@ -1032,10 +1049,12 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private float[] characterResetRect()  { return shopFooterRect(); }
     float[] characterBackRect()   { return menuButtonRect(getHeight() * 0.86f); }
     // In-round pause menu
-    float[] pauseResumeRect()     { return menuButtonRect(getHeight() * 0.40f); }
-    float[] pauseSettingsRect()   { return menuButtonRect(getHeight() * 0.40f + 150f); }
-    float[] pauseMainMenuRect()   { return menuButtonRect(getHeight() * 0.40f + 300f); }
-    float[] pauseNewRunRect()     { return menuButtonRect(getHeight() * 0.40f + 450f); }
+    // The pause layout sits 1 cm higher than it used to. The physical size comes from the screen's ydpi.
+    private float pauseLiftPx() { return getResources().getDisplayMetrics().ydpi / 2.54f; }
+    float[] pauseResumeRect()     { return menuButtonRect(getHeight() * 0.40f - pauseLiftPx()); }
+    float[] pauseSettingsRect()   { return menuButtonRect(getHeight() * 0.40f + 150f - pauseLiftPx()); }
+    float[] pauseMainMenuRect()   { return menuButtonRect(getHeight() * 0.40f + 300f - pauseLiftPx()); }
+    float[] pauseNewRunRect()     { return menuButtonRect(getHeight() * 0.40f + 450f - pauseLiftPx()); }
     // In-round MENU button, bottom-left corner
     // HUD buttons keep their centre and scale with the HUD button size setting
     private float[] scaledHudRect(float l, float t, float r, float b) {
@@ -1447,6 +1466,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private int maxLevel(int row) {
         if (row == CRIT_CHANCE_ROW) return CRIT_CHANCE_MAX_LEVEL;
         if (row == CRIT_DAMAGE_ROW) return CRIT_DAMAGE_MAX_LEVEL;
+        if (row == ACCURACY_ROW) return ACCURACY_SHOP_MAX_LEVEL;
         if (row == AUTO_UNLOCK_ROW) return 1;
         if (row == AUTO_HOLD_ROW) return AUTO_HOLD_MAX_LEVEL;
         if (row >= ROW_CONS_POWER) return CONS_UPGRADE_MAX_LEVEL;
@@ -1462,6 +1482,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private long rowCost(int row, int level) {
         if (row == AUTO_UNLOCK_ROW) return AUTO_UNLOCK_COST;
         if (row == AUTO_HOLD_ROW) return AUTO_HOLD_COST_BASE * (long) Math.pow(10, level);
+        if (row == ACCURACY_ROW) return (long) (ACCURACY_COST_BASE * Math.pow(ACCURACY_COST_GROWTH, level));
         if (row >= ROW_CONS_POWER) return consumableUpgradeCost(level);
         if (row == CRIT_CHANCE_ROW || row == CRIT_DAMAGE_ROW) {
             // Crit upgrades use a gentler curve so all 100 levels stay affordable (no integer overflow)
@@ -1486,6 +1507,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             case 9: return greedLevel;
             case 10: return critChanceLevel;
             case 11: return critDamageLevel;
+            case ACCURACY_ROW: return accuracyLevel;
             case ROW_CONS_POWER: return consumableLevel[0];
             case ROW_CONS_POWER + 1: return consumableLevel[1];
             case ROW_CONS_POWER + 2: return consumableLevel[2];
@@ -1516,6 +1538,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             case 9: greedLevel++; break;
             case 10: critChanceLevel++; break;
             case 11: critDamageLevel++; break;
+            case ACCURACY_ROW: accuracyLevel++; break;
             case ROW_CONS_POWER: consumableLevel[0]++; break;
             case ROW_CONS_POWER + 1: consumableLevel[1]++; break;
             case ROW_CONS_POWER + 2: consumableLevel[2]++; break;
@@ -1582,6 +1605,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         movementSpeedLevel = 0;
         greedLevel = 0;
         critChanceLevel = 0;
+        accuracyLevel = 0;
         critDamageLevel = 0;
         multiplierUnlocked = false;
         autoPlacedUnlocked = false;
@@ -4852,7 +4876,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             return;
         }
 
-        drawCenteredText(canvas, "PAUSED", getHeight() * 0.28f, titlePaint(72f));
+        drawCenteredText(canvas, "PAUSED", getHeight() * 0.28f - pauseLiftPx(), titlePaint(72f));
 
         drawPrimaryButton(canvas, pauseResumeRect(), "RESUME");
         drawButton(canvas, pauseSettingsRect(), "SETTINGS");
@@ -5135,6 +5159,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             case 9: return "GREED";
             case 10: return "CRIT CHANCE";
             case 11: return "CRIT DAMAGE";
+            case ACCURACY_ROW: return "ACCURACY";
             case ROW_CONS_POWER: return "LIGHTNING TOWER";
             case ROW_CONS_POWER + 1: return "GAS TOWER";
             case ROW_CONS_POWER + 2: return "SPIKED WALL";
@@ -5165,6 +5190,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             case 9: return String.format("Bits: x%.2f/kill", greedMultiplier);
             case 10: return String.format("Crit: %d%%", critChanceLevel);
             case 11: return String.format("Dmg: x%.1f", critDamage);
+            case ACCURACY_ROW: return String.format("Accuracy: %d%%", Math.round(accuracy * 100f));
             case ROW_CONS_POWER: return "Chains " + consumableChainCount() + ", " + (int) consumableDuration(CONS_LIGHTNING) + "s";
             case ROW_CONS_POWER + 1: return "Area " + Math.round(GAS_RADIUS * consumableSizeMult(CONS_GAS)) + ", " + (int) consumableDuration(CONS_GAS) + "s";
             case ROW_CONS_POWER + 2: return "Length " + Math.round(2f * WALL_HALF_LENGTH * consumableSizeMult(CONS_WALL)) + ", " + wallMaxKills() + " kills";

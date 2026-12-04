@@ -60,7 +60,7 @@ Main Bosses cycle in order: Toxic, Healer, Colossus, Toxic, ...
 |----------|------------------------|-----------|
 | Toxic    | Random spot on the map | Flies in until it circles the player at 240px. Every 6s throws a poison orb (first after 4s). A hit starts poison lasting 4s at 9 HP/s for the first Toxic (+50% per boss number). Ignores shield. Invulnerable for the first 3s after it spawns (shots pass through it). |
 | Healer   | Random spot on the map | Never moves. Heals enemies inside its aura by 4.5% of their max health per second. The aura is 340px for the first Healer and grows 15% per boss number. Base health is tripled (+200%). |
-| Colossus | Edge                   | Giant with 4x the health of a Main Boss and a shield pool worth half its health. The shield regenerates continuously (4% of its max per second) until it reaches 0, and then does not come back. Slow at full health (0.4x speed), up to 2.8x as its health drops. |
+| Colossus | Edge                   | Giant with 4x the health of a Main Boss and a shield pool worth half its health. The shield regenerates continuously (4% of its max per second) until it reaches 0, and then does not come back. Slow at full health (0.4x speed), up to 2.0x as its health drops. |
 
 **Exploder** (regular enemy, about 15% of spawns): small and round. When killed by your shots, consumables or walls, it bursts into a 2-second zone. Enemies inside the zone are sped up for 3 seconds after they leave it, and their contact hits ignore your shield.
 
@@ -70,8 +70,6 @@ Main Bosses cycle in order: Toxic, Healer, Colossus, Toxic, ...
 
 - **Every 3 minutes:** enemy movement speed is halved. The speed lost is added as a flat amount to every enemy's health, contact damage and reward (alive and new enemies). Speed and size are not changed. Regular enemies also shift to a new colour palette at each step, so you can see the change.
 - **Every 4 minutes:** the arena zooms out 5% around the player over 3 seconds. Everything looks smaller and the play area grows. The zoom stops at 50%.
-- **Every 4 minutes, with the Main Boss:** a horde. For 5 seconds, enemies spawn 5× as fast. It starts right after the Main Boss and its boss clear, so the horde is not cleared by it.
-- **Horde strength:** each horde doubles the health and contact damage of every enemy spawned after it, for the rest of the run. After one horde, new enemies are 2×; after two, 4×; and so on. Enemies already on the field are not changed.
 
 ## Run Drops (removed when the run ends)
 
@@ -97,6 +95,7 @@ Drops last for one run only. They are cleared when the run ends, so the next run
 | Greed             | +25% Code Bits per kill |
 | Dmg Multiplier    | +1.0 damage multiplier. Rare: each offer slot has a 5% chance to show it, at most one per menu |
 | Dodge             | Dodge chance per stack, with diminishing returns: the first stacks add about 10 points each, and the total from stacks never reaches 49% (see **Dodge** below) |
+| Accuracy          | +25 percentage points of accuracy (see **Accuracy** below) |
 
 Stat Codes and run stat boosts are lost when you die.
 
@@ -112,7 +111,7 @@ Stat Codes and run stat boosts are lost when you die.
 |-----------|--------|
 | Bounce    | Shots bounce off the screen edges, at a varied angle (up to about 20 degrees). Each stack adds one bounce before a shot disappears. |
 | Pierce    | Shots pass through enemies, dealing one hit to each. Each stack adds one more enemy. |
-| Splitter  | Each volley fires one extra stream per stack, spaced evenly around the player. |
+| Splitter  | Each volley fires one extra stream per stack, spaced evenly around the player. Accuracy above 100% pulls the streams in toward the aim: each extra stream needs another 100% to fully align (see **Accuracy** below). |
 
 **Synergies** turn on when both legendaries of a pair are owned:
 
@@ -133,15 +132,17 @@ Tap the **bag** button (top right) to open the inventory. Press an item, drag it
 | Lightning Tower | Zaps the nearest enemy within 280px every 0.8s. The zap chains once to the nearest enemy within 200px. Each zap does 2x your damage. | 5s |
 | Gas Tower       | Damages every enemy within 210px each second, at 0.6x your damage per second. | 5s |
 | Spiked Wall     | A 260px wall across the line from you to where you dropped it. An enemy that touches it dies and counts as a kill. Breaks after 2 kills, plus 2 per Spiked Wall power upgrade. | Until broken |
-| Auto Placer     | Drop it on the field to place an auto placer. Drag a tower (Lightning, Gas, Spiked Wall) from your inventory onto it: that tower is consumed and the placer takes on its type. The placer places one tower of that type right away, and pulls every replacement from your inventory of that type each time the last one it placed decays. When that inventory slot is empty at that moment, the placer decays. It cannot consume another Auto Placer. An unfed placer places nothing and waits on the field until you feed it. Costs 1,000,000 Code Bits in the run shop. Unlock it in the upgrade shop for 5,000,000 Code Bits. | Per tower |
+| Auto Placed     | Drop it on the field to place an auto placer. Drag a tower (Lightning, Gas, Spiked Wall) from your inventory onto it: that tower is consumed and the placer takes on its type. The placer places one tower of that type right away, and pulls every replacement from your inventory of that type each time the last one it placed decays. When that inventory slot is empty at that moment, the placer decays. It cannot consume another Auto Placed. An unfed placer places nothing and waits on the field until you feed it. Costs 1,000,000 Code Bits in the run shop. Unlock it in the upgrade shop for 5,000,000 Code Bits. | Per tower |
 
 Kills from consumables give the same rewards as a shot kill.
 
-**Feedback:** a crit that kills leaves an X where the enemy died (white for crit, yellow for super crit, red for hyper crit). If the enemy died off screen, the X sits on the screen edge nearest to where it died. A successful dodge shakes your character and shows **DODGE** above it.
+**Feedback:** a crit that kills leaves an X where the enemy died (white for crit, yellow for super crit, red for hyper crit). If the enemy died off screen, the X sits on the screen edge nearest to where it died. The X is half its old size and can be turned off with **CRIT INDICATOR** in settings. The **DAMAGE INDICATOR** slider in settings shows each hit as a number (OFF / NUMBERS / DOT), with the same placement and timing as the X. DOT uses the shape and colour picked on the cosmetics **DOTS** tab. A successful dodge shakes your character and shows **DODGE** above it.
+
+**Accuracy:** base accuracy is 50%. Below 100%, each shot fires at a random angle, up to 30 degrees either side at 0% (the deviation shrinks as accuracy rises). Above 100%, the excess pulls splitter streams in toward the aim, and each extra stream needs another 100% to fully align. Accuracy comes from the **Accuracy** stat code (+25 points per stack) and the **ACCURACY** upgrade in the upgrade shop, which adds 1 point per level up to level 50, bringing base accuracy to 100%.
 
 **Dodge:** a contact hit can be dodged. Dodge chance comes from the Dodge upgrade (5% per level, max 50%) plus the Dodge stat code. Each Dodge stat code adds less than the one before, and the stat code's total approaches 49% without reaching it, so dodge chance never reaches 100%. A dodge needs at least the dodge cost in stamina, and it costs that much stamina when it succeeds. The enemy still disappears.
 
-**UNLOCK ALL** (UPGRADE SHOP after death, and CHARACTER in the main menu) buys everything it can: the Damage Multiplier unlock, the Auto Placer unlock, and every missing level of the character stats (Health through Crit Damage, plus Dodge, Stamina and Dodge Cost), the consumable power and hold upgrades, Field Slots and the Auto Placer inventory. It costs the total of everything bought. Nothing already unlocked or maxed out is charged.
+**UNLOCK ALL** (UPGRADE SHOP after death, and CHARACTER in the main menu) buys everything it can: the Damage Multiplier unlock, the Auto Placed unlock, and every missing level of the character stats (Health through Crit Damage, plus Accuracy, Dodge, Stamina and Dodge Cost), the consumable power and hold upgrades, Field Slots and the Auto Placed inventory. It costs the total of everything bought. Nothing already unlocked or maxed out is charged.
 
 **Consumable upgrades** (UPGRADE SHOP, after death). Each row goes up to level 10. Costs rise with each level (400 Code Bits, then x1.6 per level).
 
@@ -172,10 +173,9 @@ Each consumable has its own hold upgrade, so the three inventories grow separate
 | Dodge               | 0%         | Chance a contact hit is dodged (+5% per level, max level 10 = 50%). Needs enough stamina; the enemy still disappears |
 | Stamina             | 100        | Stamina pool (x1.5 per level, max level 10). Dodges spend it and it regenerates at 20 per second |
 | Dodge Cost          | 100        | Stamina one dodge costs (-10 per level, minimum 1 at level 10) |
+| Accuracy            | 50%        | Accuracy (+1 point per level, max level 50 = 100%). Below 100% shots deviate; above it, splitter streams converge |
 
-- Greed costs 5× the normal upgrade price for the same level, and each level costs 25% more than the last
-- Greed's Code Bits multiplier grows ×1.4 per level (was ×1.5)
-- Projectile Speed grows ×1.125 per level (was ×1.5)
+- Greed costs 5× the normal upgrade price for the same level
 - Crit Chance goes up to level 100 and Crit Damage up to level 10. Both use a gentler cost curve
 - Each critical hit adds 0.0001 to the damage multiplier (once the multiplier is unlocked)
 - Most stats: higher level = higher value (×1.5 each level)
@@ -200,9 +200,7 @@ Non-circle player shapes turn to face your aim. **SETTINGS > COSMETIC AIM SPIN**
 - **SETTINGS > HUD SIZE:** SMALL, DEFAULT (the original size) or LARGE. Text and buttons scale separately.
 - **PAUSE > NEW RUN:** ends the current run now. It takes you to the end-of-round screen with that run's stats, the same as a death.
 - **FIRE:** hold to shoot. Tap to turn **AUTO** on or off. AUTO keeps firing after you let go, and stays on when a menu is open.
-- **AIM BY TOUCH:** touch the play field where you want to aim. The character turns toward that point and fires while your finger is down. Auto-aim takes over again when you lift it. Touches on HUD buttons and inside an open inventory do not aim.
-- **STAT:** spend a Stat Code on a random stat (3 offers). **Hold** the STAT button to turn **AUTO STAT** on or off. While it is on, each Stat Code is spent on a random offer as soon as you earn it, without opening the menu. The button turns amber while it is on.
-- **SETTINGS > GAME SPEED:** a slider with five notches, from 0.33× to 3× in both directions (0.33×, 0.58×, 1×, 1.73×, 3×). It changes how fast the round runs, including enemies, shots and timers.
+- **STAT:** spend a Stat Code on a random stat (3 offers)
 - **SHOP:** buy consumables (the round pauses while open)
 - **Bag:** open or close the inventory. Drag items onto the field to place them
 - After death → upgrade shop. **MAIN MENU** on the left of the footer goes back to the main menu; **START NEXT RUN** on the right starts a new run. Swipe left for the **RUN STATS** page (time survived, kills and kills per minute, kills by type, exploders, boss kills, damage dealt and taken, biggest hit, crit hits, dodges, Code Bits earned, stat upgrades, legendaries, consumables placed, enemy speed and arena zoom). Swipe right to go back. The pips at the bottom show the current page

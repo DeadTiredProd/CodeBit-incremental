@@ -87,8 +87,7 @@ final class SettingsScreen {
             g.critIndicatorOn = !g.critIndicatorOn;
             g.saveUpgrades();
         } else if (inside(settingsDamageRect(), x, y)) {
-            g.damageIndicatorMode = (g.damageIndicatorMode + 1) % GameView.DAMAGE_IND_NAMES.length;
-            g.saveUpgrades();
+            // handled on touch-down (drag); nothing to do on release
         } else if (inside(settingsUpdateRect(), x, y)) {
             if (!g.updater.isBusy()) {
                 g.updater.start(status -> g.updateStatus = status);
@@ -102,10 +101,21 @@ final class SettingsScreen {
     }
 
     void endSettingsSlider() {
-        if (g.settingsSliderDragging) {
+        if (g.settingsSliderDragging || g.damageSliderDragging) {
             g.settingsSliderDragging = false;
+            g.damageSliderDragging = false;
             g.saveUpgrades();
         }
+    }
+
+    // ----- Damage indicator slider: three notches (OFF, NUMBERS, DOT) -----
+    // Sets the notch nearest to screen x, with the same track margins as the game speed slider
+    void setDamageModeFromX(float x) {
+        float[] r = settingsDamageRect();
+        float pad = 60f;
+        float t = (x - (r[0] + pad)) / (r[2] - r[0] - 2f * pad);
+        int last = GameView.DAMAGE_IND_NAMES.length - 1;
+        g.damageIndicatorMode = Math.max(0, Math.min(last, Math.round(t * last)));
     }
 
     // ----- Game speed slider: five notches, step -2..2, speed = 3^(step/2) -> 0.33x .. 3x -----
@@ -141,7 +151,18 @@ final class SettingsScreen {
         g.drawButton(canvas, settingsHudSizeRect(), "HUD SIZE: " + GameView.HUD_SIZE_NAMES[g.hudSizeIndex]);
         g.drawButton(canvas, settingsRotateRect(), "COSMETIC AIM SPIN: " + (g.rotateCosmeticsWithAim ? "ON" : "OFF"));
         g.drawButton(canvas, settingsCritRect(), "CRIT INDICATOR: " + (g.critIndicatorOn ? "ON" : "OFF"));
-        g.drawButton(canvas, settingsDamageRect(), "DAMAGE INDICATOR: " + GameView.DAMAGE_IND_NAMES[g.damageIndicatorMode]);
+        // Damage indicator slider: three notches (OFF, NUMBERS, DOT), drawn like the game speed slider
+        float[] dr = settingsDamageRect();
+        float dx0 = dr[0] + 60f, dx1 = dr[2] - 60f, dTrackY = dr[1] + 90f;
+        int last = GameView.DAMAGE_IND_NAMES.length - 1;
+        g.smallText.setTextSize(34f);
+        g.drawCenteredText(canvas, "DAMAGE INDICATOR  " + GameView.DAMAGE_IND_NAMES[g.damageIndicatorMode], dr[1] + 36f, g.smallText);
+        canvas.drawLine(dx0, dTrackY, dx1, dTrackY, sliderTrackPaint);
+        for (int i = 0; i <= last; i++) {
+            float nx = dx0 + (dx1 - dx0) * i / last;
+            canvas.drawLine(nx, dTrackY - 18f, nx, dTrackY + 18f, sliderTrackPaint);
+        }
+        canvas.drawCircle(dx0 + (dx1 - dx0) * g.damageIndicatorMode / last, dTrackY, 22f, sliderKnobPaint);
         g.drawButton(canvas, settingsUpdateRect(), g.updater.isBusy() ? "CHECKING..." : "UPDATE FROM GITHUB");
         if (!g.updateStatus.isEmpty()) {
             g.smallText.setTextSize(30f);
