@@ -473,9 +473,11 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private float buffLineY = 0f;        // baseline of the buff line, eased toward its target each frame
     private boolean buffLineReady = false;
     // Combat feedback: X marks where a crit killed something (screen space), dodge shake and text
-    private final List<float[]> critMarks = new ArrayList<>();   // {screenX, screenY, timeLeft, tier}
+    // Each mark: {screenX, screenY, timeLeft, tier, damage, driftX, driftY, delayLeft}. Marks drift and fade; a
+    // mark waits out its delayLeft before it starts (crit marks use this to stagger after the damage mark).
+    private final List<float[]> critMarks = new ArrayList<>();
     // Damage indicator: one per hit, same spawn, duration and cleanup as the crit X. Shown as a number or a dot (settings).
-    private final List<float[]> damageMarks = new ArrayList<>(); // {screenX, screenY, timeLeft, tier, damage}
+    private final List<float[]> damageMarks = new ArrayList<>();
     private final Paint damageNumberPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private static final float DAMAGE_DOT_RADIUS = 9f;           // radius of the dot shown in DOT mode
     private float dodgeShakeTimer = 0f;
@@ -483,6 +485,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final float DODGE_SHAKE_TIME = 0.35f;
     private static final float DODGE_TEXT_TIME = 0.6f;
     private static final float CRIT_MARK_TIME = 0.8f;
+    private static final float INDICATOR_DRIFT_SPEED = 40f;       // px/s, in a random direction per mark
+    private static final float INDICATOR_STAGGER_MIN = 0.05f;     // crit marks wait this long after the damage mark
+    private static final float INDICATOR_STAGGER_MAX = 0.15f;
     private final Paint critPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint tutHighlightPaint = new Paint(Paint.ANTI_ALIAS_FLAG);   // outline around the HUD piece a tutorial page covers
     private final Paint bannerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -1870,18 +1875,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         // ===== Combat feedback timers: dodge shake and word, crit X marks =====
         if (dodgeShakeTimer > 0f) dodgeShakeTimer -= deltaTime;
         if (dodgeTextTimer > 0f) dodgeTextTimer -= deltaTime;
-        Iterator<float[]> markIt = critMarks.iterator();
-        while (markIt.hasNext()) {
-            float[] m = markIt.next();
-            m[2] -= deltaTime;
-            if (m[2] <= 0f) markIt.remove();
-        }
-        Iterator<float[]> dmgIt = damageMarks.iterator();
-        while (dmgIt.hasNext()) {
-            float[] m = dmgIt.next();
-            m[2] -= deltaTime;
-            if (m[2] <= 0f) dmgIt.remove();
-        }
+        updateIndicatorMarks(critMarks, deltaTime);
+        updateIndicatorMarks(damageMarks, deltaTime);
 
         // ===== Enemy palette eases toward the current 3-minute scaling stage =====
         float hueTarget = enemyScaleStage() * ENEMY_HUE_SHIFT_PER_STEP;
@@ -3393,14 +3388,40 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private void spawnCritMark(Enemy e, int tier) {
         if (!critIndicatorOn) return;
         float[] p = indicatorScreenPos(e);
-        critMarks.add(new float[]{p[0], p[1], CRIT_MARK_TIME, tier});
+        // The damage mark for the same hit is spawned first, so the X waits a moment after it
+        float delay = damageIndicatorMode == DAMAGE_IND_OFF ? 0f
+                : INDICATOR_STAGGER_MIN + random.nextFloat() * (INDICATOR_STAGGER_MAX - INDICATOR_STAGGER_MIN);
+        critMarks.add(newIndicatorMark(p[0], p[1], tier, 0f, delay));
     }
 
     // A damage indicator where a projectile hit. Same placement, duration and cleanup as the crit X.
     private void spawnDamageMark(Enemy e, float damage, int tier) {
         if (damageIndicatorMode == DAMAGE_IND_OFF) return;
         float[] p = indicatorScreenPos(e);
-        damageMarks.add(new float[]{p[0], p[1], CRIT_MARK_TIME, tier, damage});
+        damageMarks.add(newIndicatorMark(p[0], p[1], tier, damage, 0f));
+    }
+
+    // A new indicator mark, drifting in a random direction at low speed
+    private float[] newIndicatorMark(float x, float y, int tier, float damage, float delay) {
+        double angle = random.nextDouble() * 2.0 * Math.PI;
+        return new float[]{x, y, CRIT_MARK_TIME, tier, damage,
+                (float) (Math.cos(angle) * INDICATOR_DRIFT_SPEED), (float) (Math.sin(angle) * INDICATOR_DRIFT_SPEED), delay};
+    }
+
+    // Ages every mark: waits out its stagger delay, then drifts and counts down its life. Expired marks are removed.
+    private void updateIndicatorMarks(List<float[]> marks, float dt) {
+        Iterator<float[]> it = marks.iterator();
+        while (it.hasNext()) {
+            float[] m = it.next();
+            if (m[7] > 0f) {
+                m[7] -= dt;
+                continue;
+            }
+            m[2] -= dt;
+            m[0] += m[5] * dt;
+            m[1] += m[6] * dt;
+            if (m[2] <= 0f) it.remove();
+        }
     }
 
     // Screen position for an indicator: the enemy's spot, kept inside the screen edges (padded)
@@ -3419,6 +3440,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         critPaint.setStrokeWidth(4f);
         critPaint.setStrokeCap(Paint.Cap.ROUND);
         for (float[] m : critMarks) {
+            if (m[7] > 0f) continue;   // still waiting for its stagger delay
             int tier = (int) m[3];
             critPaint.setColor(tier >= 3 ? 0xFFFF1744 : tier == 2 ? 0xFFFFEB3B : 0xFFFFFFFF);
             critPaint.setAlpha((int) (255 * Math.max(0f, m[2] / CRIT_MARK_TIME)));
@@ -3433,6 +3455,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private void drawDamageMarks(Canvas canvas) {
         if (damageIndicatorMode == DAMAGE_IND_OFF) return;
         for (float[] m : damageMarks) {
+            if (m[7] > 0f) continue;   // still waiting for its stagger delay
             int alpha = (int) (255 * Math.max(0f, m[2] / CRIT_MARK_TIME));
             int tier = (int) m[3];
             if (damageIndicatorMode == DAMAGE_IND_DOT) {
