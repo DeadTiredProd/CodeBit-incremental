@@ -34,7 +34,8 @@ final class SettingsScreen {
     }
 
     // ----- Layout: buttons are spaced in pixels from one top point, so they fit portrait and landscape -----
-    float settingsTop() { return g.getHeight() * 0.34f; }
+    // The whole settings layout sits 2 cm higher than before
+    float settingsTop() { return g.getHeight() * 0.34f - g.cmToPx(2f); }
     float[] settingsToggleRect()  { return g.menuButtonRect(settingsTop()); }
     float[] settingsReplayRect()  { return g.menuButtonRect(settingsTop() + 150f); }
     float[] settingsHudSizeRect() { return g.menuButtonRect(settingsTop() + 300f); }
@@ -143,7 +144,7 @@ final class SettingsScreen {
             drawResetWarning(canvas);
             return;
         }
-        g.drawCenteredText(canvas, "SETTINGS", g.getHeight() * 0.22f, g.titlePaint(72f));
+        g.drawCenteredText(canvas, "SETTINGS", g.getHeight() * 0.22f - g.cmToPx(2f), g.titlePaint(72f));
         g.drawButton(canvas, settingsResetRect(), "RESET ACCOUNT");
 
         g.drawButton(canvas, settingsToggleRect(), "VIBRATION: " + (g.vibrationEnabled ? "ON" : "OFF"));

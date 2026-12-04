@@ -1050,7 +1050,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     float[] characterBackRect()   { return menuButtonRect(getHeight() * 0.86f); }
     // In-round pause menu
     // The pause layout sits 1 cm higher than it used to. The physical size comes from the screen's ydpi.
-    private float pauseLiftPx() { return getResources().getDisplayMetrics().ydpi / 2.54f; }
+    private float pauseLiftPx() { return cmToPx(1f); }
+    // Physical centimetres to screen pixels, from the screen's vertical density
+    float cmToPx(float cm) { return cm * getResources().getDisplayMetrics().ydpi / 2.54f; }
     float[] pauseResumeRect()     { return menuButtonRect(getHeight() * 0.40f - pauseLiftPx()); }
     float[] pauseSettingsRect()   { return menuButtonRect(getHeight() * 0.40f + 150f - pauseLiftPx()); }
     float[] pauseMainMenuRect()   { return menuButtonRect(getHeight() * 0.40f + 300f - pauseLiftPx()); }
