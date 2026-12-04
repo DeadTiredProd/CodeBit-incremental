@@ -39,10 +39,12 @@ final class SettingsScreen {
     float[] settingsReplayRect()  { return g.menuButtonRect(settingsTop() + 150f); }
     float[] settingsHudSizeRect() { return g.menuButtonRect(settingsTop() + 300f); }
     float[] settingsRotateRect()  { return g.menuButtonRect(settingsTop() + 450f); }
-    float[] settingsResetRect()   { return g.menuButtonRect(settingsTop() + 600f); }
-    float[] settingsUpdateRect()  { return g.menuButtonRect(settingsTop() + 750f); }
-    float[] settingsBackRect()    { return g.menuButtonRect(settingsTop() + 1150f); }
+    float[] settingsCritRect()    { return g.menuButtonRect(settingsTop() + 600f); }
+    float[] settingsDamageRect()  { return g.menuButtonRect(settingsTop() + 750f); }
     float[] gameSpeedSliderRect() { return g.menuButtonRect(settingsTop() + 900f); }
+    float[] settingsResetRect()   { return g.menuButtonRect(settingsTop() + 1050f); }
+    float[] settingsUpdateRect()  { return g.menuButtonRect(settingsTop() + 1200f); }
+    float[] settingsBackRect()    { return g.menuButtonRect(settingsTop() + 1380f); }
 
     // Reset warning: CONFIRM and CANCEL, drawn below the warning text
     float[] resetConfirmRect()    { return g.wideButtonRect(g.getHeight() * 0.70f); }
@@ -53,6 +55,7 @@ final class SettingsScreen {
         return inside(settingsResetRect(), x, y) || inside(settingsToggleRect(), x, y)
                 || inside(settingsReplayRect(), x, y) || inside(settingsHudSizeRect(), x, y)
                 || inside(settingsRotateRect(), x, y) || inside(settingsUpdateRect(), x, y)
+                || inside(settingsCritRect(), x, y) || inside(settingsDamageRect(), x, y)
                 || inside(settingsBackRect(), x, y);
     }
 
@@ -79,6 +82,12 @@ final class SettingsScreen {
             g.saveUpgrades();
         } else if (inside(settingsRotateRect(), x, y)) {
             g.rotateCosmeticsWithAim = !g.rotateCosmeticsWithAim;
+            g.saveUpgrades();
+        } else if (inside(settingsCritRect(), x, y)) {
+            g.critIndicatorOn = !g.critIndicatorOn;
+            g.saveUpgrades();
+        } else if (inside(settingsDamageRect(), x, y)) {
+            g.damageIndicatorMode = (g.damageIndicatorMode + 1) % GameView.DAMAGE_IND_NAMES.length;
             g.saveUpgrades();
         } else if (inside(settingsUpdateRect(), x, y)) {
             if (!g.updater.isBusy()) {
@@ -131,6 +140,8 @@ final class SettingsScreen {
         g.drawButton(canvas, settingsReplayRect(), "REPLAY TUTORIAL");
         g.drawButton(canvas, settingsHudSizeRect(), "HUD SIZE: " + GameView.HUD_SIZE_NAMES[g.hudSizeIndex]);
         g.drawButton(canvas, settingsRotateRect(), "COSMETIC AIM SPIN: " + (g.rotateCosmeticsWithAim ? "ON" : "OFF"));
+        g.drawButton(canvas, settingsCritRect(), "CRIT INDICATOR: " + (g.critIndicatorOn ? "ON" : "OFF"));
+        g.drawButton(canvas, settingsDamageRect(), "DAMAGE INDICATOR: " + GameView.DAMAGE_IND_NAMES[g.damageIndicatorMode]);
         g.drawButton(canvas, settingsUpdateRect(), g.updater.isBusy() ? "CHECKING..." : "UPDATE FROM GITHUB");
         if (!g.updateStatus.isEmpty()) {
             g.smallText.setTextSize(30f);

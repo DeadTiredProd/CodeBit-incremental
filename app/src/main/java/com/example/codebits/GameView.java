@@ -136,12 +136,17 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final int RUN_STAT_GREED = 11;
     private static final int RUN_STAT_DMG_MULT = 12;
     private static final int RUN_STAT_DODGE = 13;
+    private static final int RUN_STAT_ACCURACY = 14;
     // Dmg multiplier is a rare offer instead of a common one. Every other stat is offered normally.
-    private static final int RUN_STAT_COUNT = 14;
-    private static final int[] RUN_STAT_COMMON = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, RUN_STAT_DODGE};
+    private static final int RUN_STAT_COUNT = 15;
+    private static final int[] RUN_STAT_COMMON = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, RUN_STAT_DODGE, RUN_STAT_ACCURACY};
     private static final String[] RUN_STAT_NAMES = {"Attack", "Attack Speed", "Projectile Speed", "Max Health",
             "Max Shield", "Turn Speed", "Crit Chance", "Crit Damage", "Shield Regen", "Regen Delay",
-            "Health Regen", "Greed", "Dmg Multiplier", "Dodge"};
+            "Health Regen", "Greed", "Dmg Multiplier", "Dodge", "Accuracy"};
+    // Accuracy: base 50%, +25 percentage points per Accuracy stack. Below 100% it adds random aim deviation,
+    // up to ACCURACY_MAX_DEVIATION_DEG either side at 0%. Above 100% the excess pulls splitter streams together.
+    private static final float ACCURACY_BASE = 0.5f;
+    private static final float ACCURACY_MAX_DEVIATION_DEG = 30f;
     private static final float RUN_DODGE_BONUS = 0.10f;        // +10 percentage points of dodge per Dodge stack
     private static final float RUN_DMG_MULT_BONUS = 1.0f;       // +1.0 damage multiplier per Dmg Multiplier stack
     private static final float RARE_DMG_OFFER_CHANCE = 0.05f;   // chance each offer slot shows Dmg Multiplier
@@ -189,6 +194,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     public float movementSpeed = BASE_MOVEMENT_SPEED;
     public float critChance = 0f;           // total crit value: +1% per crit-chance level, can exceed 1 (1 = 100%)
     public float critDamage = CRIT_DAMAGE_BASE;
+    public float accuracy = ACCURACY_BASE;  // 1 = 100%. Below it, shots deviate; above it, splitter streams converge
     public float greedMultiplier = 1f;      // Code Bits earned per kill (x1.5 per level)
 
     public float currentHealth = maxHealth;
@@ -241,7 +247,12 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private int colorOwned = 1 << PLAYER_COLOR_BLUE;                   // bit per colour bought
     private int shapeChoice = PLAYER_SHAPE_CIRCLE;                     // shape the player is drawn as
     private int colorChoice = PLAYER_COLOR_BLUE;                       // colour the player is drawn in
-    private int bgOwned = 1 << BG_MIDNIGHT;                            // bit per background colour bought
+    // Damage-indicator dots (DOTS page): same shapes and colours as the player's, same price each
+    private int dotShapeOwned = 1 << PLAYER_SHAPE_CIRCLE;              // bit per dot shape bought
+    private int dotColorOwned = 1 << PLAYER_COLOR_WHITE;               // bit per dot colour bought
+    private int dotShapeChoice = PLAYER_SHAPE_CIRCLE;                  // dot shape in use
+    private int dotColorChoice = PLAYER_COLOR_WHITE;                   // dot colour in use
+    private int bgOwned = 1 << BG_MIDNIGHT;                          // bit per background colour bought
     private int bgChoice = BG_MIDNIGHT;                                // background colour in use
     private final int[] enemyShapeOwned = new int[ENEMY_TYPE_COUNT];   // per enemy type: bit per shape bought
     private final int[] enemyShapeChoice = new int[ENEMY_TYPE_COUNT];  // per enemy type: shape in use
@@ -266,6 +277,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private boolean paused = false;             // in-round pause menu
     private boolean roundActive = false;        // a round is in progress and not yet recorded
     boolean vibrationEnabled = true;
+    boolean critIndicatorOn = true;                  // settings: X mark where a crit kills something
+    static final int DAMAGE_IND_OFF = 0, DAMAGE_IND_NUMBERS = 1, DAMAGE_IND_DOT = 2;
+    static final String[] DAMAGE_IND_NAMES = {"OFF", "NUMBERS", "DOT"};
+    int damageIndicatorMode = DAMAGE_IND_NUMBERS;    // settings: damage indicator off, numbers, or a dot
     private final Vibrator vibrator;
 
     // Per-round tracking
@@ -417,7 +432,12 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     // amount to every enemy's health, contact damage and reward (not speed or size).
     private static final float ENEMY_SCALE_INTERVAL = 180f;
     private float nextEnemyScaleTime = ENEMY_SCALE_INTERVAL;
-    private float enemySpeedScale = 1f;       // 0.5 per 3-minute step
+    // Enemy speed climbs at ENEMY_SPEED_PER_SEC from where the current cycle began. Each scaling step drops it
+    // to a share of the peak it reached, so it stays bounded and each cycle starts above the one before.
+    private static final float ENEMY_SPEED_RESET_FRACTION = 0.5f;
+    private int enemyScaleSteps = 0;                                 // scaling steps taken this run
+    private float enemyCycleStartSpeed = ENEMY_BASE_SPEED;           // base speed when the current cycle began
+    private float enemyCycleStartTime = 0f;                          // game time when the current cycle began
     private float enemyFlatBonus = 0f;        // flat amount added to new and existing enemy stats
 
     // Every 4 minutes the world zooms out a little: everything looks smaller, and the play area grows
@@ -446,6 +466,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private boolean buffLineReady = false;
     // Combat feedback: X marks where a crit killed something (screen space), dodge shake and text
     private final List<float[]> critMarks = new ArrayList<>();   // {screenX, screenY, timeLeft, tier}
+    // Damage indicator: one per hit, same spawn, duration and cleanup as the crit X. Shown as a number or a dot (settings).
+    private final List<float[]> damageMarks = new ArrayList<>(); // {screenX, screenY, timeLeft, tier, damage}
+    private final Paint damageNumberPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private static final float DAMAGE_DOT_RADIUS = 9f;           // radius of the dot shown in DOT mode
     private float dodgeShakeTimer = 0f;
     private float dodgeTextTimer = 0f;
     private static final float DODGE_SHAKE_TIME = 0.35f;
@@ -581,6 +605,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         greedMultiplier    *= runBonus(RUN_STAT_GREED);
         // Crit chance: each stack adds +25 percentage points. Values above 100% become super and hyper crit.
         critChance         += RUN_STAT_BONUS * runStatStacks[RUN_STAT_CRIT_CHANCE];
+        // Accuracy: base plus 25 percentage points per stack
+        accuracy            = ACCURACY_BASE + RUN_STAT_BONUS * runStatStacks[RUN_STAT_ACCURACY];
         // Starts at 0; first upgrade gives 1 HP/min, then ×1.5 per level like the other stats.
         // Stored per second for the update loop (÷60).
         healthRegen         = healthRegenLevel == 0 ? 0f : (float) (Math.pow(1.5, healthRegenLevel - 1) / 60.0);
@@ -642,6 +668,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         dodgeCostLevel          = prefs.getInt("dodgeCostLevel", 0);
         hudSizeIndex            = Math.max(0, Math.min(HUD_SIZE_NAMES.length - 1, prefs.getInt("hudSize", 1)));
         vibrationEnabled        = prefs.getBoolean("vibrationEnabled", true);
+        critIndicatorOn         = prefs.getBoolean("critIndicatorOn", true);
+        damageIndicatorMode     = Math.max(DAMAGE_IND_OFF, Math.min(DAMAGE_IND_DOT, prefs.getInt("damageIndicatorMode", DAMAGE_IND_NUMBERS)));
         multiplierUnlocked      = prefs.getBoolean("multiplierUnlocked", false);
         tutorialSeen            = prefs.getBoolean("tutorialSeen", false);
         cosmeticsUnlocked       = prefs.getBoolean("cosmeticsUnlocked", false);
@@ -649,6 +677,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         colorOwned              = prefs.getInt("colorOwned", 1 << PLAYER_COLOR_BLUE);
         shapeChoice             = Math.max(0, Math.min(PLAYER_SHAPE_COUNT - 1, prefs.getInt("shapeChoice", PLAYER_SHAPE_CIRCLE)));
         colorChoice             = Math.max(0, Math.min(PLAYER_COLOR_COUNT - 1, prefs.getInt("colorChoice", PLAYER_COLOR_BLUE)));
+        dotShapeOwned           = prefs.getInt("dotShapeOwned", 1 << PLAYER_SHAPE_CIRCLE);
+        dotColorOwned           = prefs.getInt("dotColorOwned", 1 << PLAYER_COLOR_WHITE);
+        dotShapeChoice          = Math.max(0, Math.min(PLAYER_SHAPE_COUNT - 1, prefs.getInt("dotShapeChoice", PLAYER_SHAPE_CIRCLE)));
+        dotColorChoice          = Math.max(0, Math.min(PLAYER_COLOR_COUNT - 1, prefs.getInt("dotColorChoice", PLAYER_COLOR_WHITE)));
         bgOwned                 = prefs.getInt("bgOwned", 1 << BG_MIDNIGHT);
         bgChoice                = Math.max(0, Math.min(BG_COUNT - 1, prefs.getInt("bgChoice", BG_MIDNIGHT)));
         for (int i = 0; i < ENEMY_TYPE_COUNT; i++) {
@@ -725,6 +757,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 .putInt("colorChoice", colorChoice)
                 .putInt("bgOwned", bgOwned)
                 .putInt("bgChoice", bgChoice)
+                .putInt("dotShapeOwned", dotShapeOwned)
+                .putInt("dotColorOwned", dotColorOwned)
+                .putInt("dotShapeChoice", dotShapeChoice)
+                .putInt("dotColorChoice", dotColorChoice)
                 .putBoolean("rotateCosmetics", rotateCosmeticsWithAim)
                 .putInt("gameSpeedStep", gameSpeedStep)
                 .putBoolean("statAutoSelect", statAutoSelect)
@@ -737,6 +773,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 .putBoolean("multiplierUnlocked", multiplierUnlocked)
                 .putBoolean("tutorialSeen", tutorialSeen)
                 .putBoolean("vibrationEnabled", vibrationEnabled)
+                .putBoolean("critIndicatorOn", critIndicatorOn)
+                .putInt("damageIndicatorMode", damageIndicatorMode)
                 .putInt("highscore", highscore)
                 .putFloat("totalRoundTime", totalRoundTime)
                 .putFloat("longestRound", longestRound);
@@ -1594,7 +1632,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         statMenuOpen = false;
         rollStatOffers();
         nextEnemyScaleTime = ENEMY_SCALE_INTERVAL;
-        enemySpeedScale = 1f;
+        enemyScaleSteps = 0;
+        enemyCycleStartSpeed = ENEMY_BASE_SPEED;
+        enemyCycleStartTime = 0f;
         enemyFlatBonus = 0f;
         nextZoomTime = ZOOM_INTERVAL;
         nextSurgeTime = SURGE_INTERVAL;
@@ -1664,7 +1704,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         deathStatRows.add(new String[]{"Stat upgrades / Legendaries", roundStatBuys + " / " + legendaries});
         deathStatRows.add(new String[]{"Consumables placed", String.valueOf(roundConsumablesPlaced)});
         deathStatRows.add(new String[]{"Enemy speed / Arena zoom",
-                String.format(Locale.US, "x%.3f", enemySpeedScale) + " / " + Math.round(worldZoom * 100f) + "%"});
+                String.format(Locale.US, "x%.3f", enemySpeedScale()) + " / " + Math.round(worldZoom * 100f) + "%"});
     }
 
     // Main target: the enemy with the highest threat score
@@ -1760,7 +1800,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
         // Difficulty scaling for normal enemies
         float spawnRate = (1.2f + gameTime * 0.08f) * (surgeTimer > 0f ? SURGE_SPAWN_MULT : 1f);
-        float enemySpeed = ENEMY_BASE_SPEED + gameTime * ENEMY_SPEED_PER_SEC;
+        float enemySpeed = enemyBaseSpeedNow();
         float enemyHealth = 20f + gameTime * 3.5f;
 
         if (random.nextFloat() < spawnRate * deltaTime) {
@@ -1803,6 +1843,12 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             float[] m = markIt.next();
             m[2] -= deltaTime;
             if (m[2] <= 0f) markIt.remove();
+        }
+        Iterator<float[]> dmgIt = damageMarks.iterator();
+        while (dmgIt.hasNext()) {
+            float[] m = dmgIt.next();
+            m[2] -= deltaTime;
+            if (m[2] <= 0f) dmgIt.remove();
         }
 
         // ===== Enemy palette eases toward the current 3-minute scaling stage =====
@@ -1950,10 +1996,15 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         if ((firePointerId != -1 || autoFire || aimPointerId != -1) && gameTime - lastAttackGameTime >= attackInterval) {
             float speed = projectileSpeed;
             // Splitter: one stream plus one per splitter stack, spaced evenly around the player.
-            // The first stream keeps the aim direction.
+            // The first stream keeps the aim direction. Accuracy above 100% closes the spacing toward it:
+            // each extra stream needs another 100% to be fully aligned. Accuracy below 100% deviates each shot at random.
             int streams = 1 + legendaryStacks[LEG_SPLITTER];
+            float excessAccuracy = Math.max(0f, accuracy - 1f);
+            float spread = streams > 1 ? clamp01(1f - excessAccuracy / (streams - 1)) : 1f;
+            float streamStep = (float) (2.0 * Math.PI / streams) * spread;
+            float maxDeviation = (float) Math.toRadians(ACCURACY_MAX_DEVIATION_DEG) * (1f - clamp01(accuracy));
             for (int i = 0; i < streams; i++) {
-                float a = aimAngle + i * (float) (2.0 * Math.PI / streams);
+                float a = aimAngle + i * streamStep + (random.nextFloat() * 2f - 1f) * maxDeviation;
                 Projectile shot = new Projectile(
                         playerX, playerY,
                         (float) Math.cos(a) * speed,
@@ -2017,6 +2068,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                     hitDamage *= HYPER_CRIT_MULTIPLIER;
                     critTier = 3;
                 }
+                // The damage indicator shows the whole hit, including any part a shield absorbs
+                float shownDamage = hitDamage;
                 if (hit.shield > 0f) {
                     float absorbed = Math.min(hit.shield, hitDamage);
                     hit.shield -= absorbed;
@@ -2026,6 +2079,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 roundDamageDealt += hitDamage;
                 roundBiggestHit = Math.max(roundBiggestHit, hitDamage);
                 if (critTier > 0) roundCrits++;
+                spawnDamageMark(hit, shownDamage, critTier);
                 p.struck.add(hit);
                 // Pierce: the shot keeps flying until its pierce stacks are used up
                 if (p.piercesLeft > 0) {
@@ -2160,7 +2214,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             o.put("poisonDps", poisonDps);
             o.put("aimAngle", aimAngle);
             o.put("nextEnemyScaleTime", nextEnemyScaleTime);
-            o.put("enemySpeedScale", enemySpeedScale);
+            o.put("enemyScaleSteps", enemyScaleSteps);
+            o.put("enemyCycleStartSpeed", enemyCycleStartSpeed);
+            o.put("enemyCycleStartTime", enemyCycleStartTime);
             o.put("enemyFlatBonus", enemyFlatBonus);
             o.put("nextZoomTime", nextZoomTime);
             o.put("worldZoom", worldZoom);
@@ -2281,7 +2337,18 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             int scaleSteps = (int) (gameTime / ENEMY_SCALE_INTERVAL);
             int zoomSteps = (int) (gameTime / ZOOM_INTERVAL);
             nextEnemyScaleTime = (float) o.optDouble("nextEnemyScaleTime", (scaleSteps + 1) * ENEMY_SCALE_INTERVAL);
-            enemySpeedScale = (float) o.optDouble("enemySpeedScale", Math.pow(0.5, scaleSteps));
+            if (o.has("enemyScaleSteps")) {
+                enemyScaleSteps = o.getInt("enemyScaleSteps");
+                enemyCycleStartSpeed = (float) o.getDouble("enemyCycleStartSpeed");
+                enemyCycleStartTime = (float) o.getDouble("enemyCycleStartTime");
+            } else {
+                // Saves from the halving-scale version: recover the step count from the old scale, or from elapsed time
+                enemyScaleSteps = o.has("enemySpeedScale")
+                        ? Math.max(0, Math.round((float) (-Math.log(o.getDouble("enemySpeedScale")) / Math.log(2))))
+                        : scaleSteps;
+                enemyCycleStartSpeed = speedAtCycleStart(enemyScaleSteps);
+                enemyCycleStartTime = enemyScaleSteps * ENEMY_SCALE_INTERVAL;
+            }
             enemyFlatBonus = (float) o.optDouble("enemyFlatBonus", 0.0);
             nextZoomTime = (float) o.optDouble("nextZoomTime", (zoomSteps + 1) * ZOOM_INTERVAL);
             worldZoom = (float) o.optDouble("worldZoom", Math.max(ZOOM_MIN, Math.pow(ZOOM_STEP, zoomSteps)));
@@ -2582,10 +2649,12 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final String[] BG_HEX = {"#0B1A2E", "#161616", "#1E0E24", "#0C1E14", "#1A2230", "#230E10"};
     private static final String[] ENEMY_TYPE_NAMES = {"NORMAL", "MINI-BOSS", "BOSS", "TANK", "RUNNER", "EXPLODER"};
     // Cosmetic categories and tile icon kinds
-    private static final int CAT_PLAYER_SHAPE = 0, CAT_PLAYER_COLOR = 1, CAT_BG = 2, CAT_ENEMY_SHAPE = 3;
-    private static final int ICON_SHAPE = 0, ICON_COLOR = 1, ICON_BG = 2, ICON_ENEMY = 3;
-    private static final int PAGE_PLAYER = 0, PAGE_BG = 1, PAGE_ENEMIES = 2, PAGE_COUNT = 3;
-    private static final String[] PAGE_NAMES = {"PLAYER", "BACKGROUND", "ENEMIES"};
+    private static final int CAT_PLAYER_SHAPE = 0, CAT_PLAYER_COLOR = 1, CAT_BG = 2, CAT_ENEMY_SHAPE = 3,
+            CAT_DOT_SHAPE = 4, CAT_DOT_COLOR = 5;
+    private static final int ICON_SHAPE = 0, ICON_COLOR = 1, ICON_BG = 2, ICON_ENEMY = 3, ICON_DOT_SHAPE = 4,
+            ICON_DOT_COLOR = 5;
+    private static final int PAGE_PLAYER = 0, PAGE_BG = 1, PAGE_ENEMIES = 2, PAGE_DOTS = 3, PAGE_COUNT = 4;
+    private static final String[] PAGE_NAMES = {"PLAYER", "BACKGROUND", "ENEMIES", "DOTS"};
     private static final float SPIRAL_LINE = 0.18f;   // spiral line thickness, as a fraction of the shape radius
     private static final float BARRAGE_SPREAD = 0.2f;     // radians the Barrage copy turns away from the original
     private static final float HUD_BOTTOM = 140f;         // drops above this line land in the HUD, so they cancel
@@ -3290,28 +3359,76 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     // A crit that kills leaves an X where the enemy died, in screen space. If it died off screen,
     // the X goes on the screen edge nearest to where it died.
     private void spawnCritMark(Enemy e, int tier) {
+        if (!critIndicatorOn) return;
+        float[] p = indicatorScreenPos(e);
+        critMarks.add(new float[]{p[0], p[1], CRIT_MARK_TIME, tier});
+    }
+
+    // A damage indicator where a projectile hit. Same placement, duration and cleanup as the crit X.
+    private void spawnDamageMark(Enemy e, float damage, int tier) {
+        if (damageIndicatorMode == DAMAGE_IND_OFF) return;
+        float[] p = indicatorScreenPos(e);
+        damageMarks.add(new float[]{p[0], p[1], CRIT_MARK_TIME, tier, damage});
+    }
+
+    // Screen position for an indicator: the enemy's spot, kept inside the screen edges (padded)
+    private float[] indicatorScreenPos(Enemy e) {
         float sx = homeX() + (e.x - homeX()) * worldZoom;
         float sy = homeY() + (e.y - homeY()) * worldZoom;
         float pad = 40f;
         sx = Math.max(pad, Math.min(getWidth() - pad, sx));
         sy = Math.max(pad, Math.min(getHeight() - pad, sy));
-        critMarks.add(new float[]{sx, sy, CRIT_MARK_TIME, tier});
+        return new float[]{sx, sy};
     }
 
     // White X for a crit, yellow for a super crit, red for a hyper crit. Fades out.
     private void drawCritMarks(Canvas canvas) {
         critPaint.setStyle(Paint.Style.STROKE);
-        critPaint.setStrokeWidth(8f);
+        critPaint.setStrokeWidth(4f);
         critPaint.setStrokeCap(Paint.Cap.ROUND);
         for (float[] m : critMarks) {
             int tier = (int) m[3];
             critPaint.setColor(tier >= 3 ? 0xFFFF1744 : tier == 2 ? 0xFFFFEB3B : 0xFFFFFFFF);
             critPaint.setAlpha((int) (255 * Math.max(0f, m[2] / CRIT_MARK_TIME)));
-            float s = 24f;
+            float s = 12f;
             canvas.drawLine(m[0] - s, m[1] - s, m[0] + s, m[1] + s, critPaint);
             canvas.drawLine(m[0] + s, m[1] - s, m[0] - s, m[1] + s, critPaint);
         }
         critPaint.setAlpha(255);
+    }
+
+    // Damage indicator: a number (NUMBERS) or the chosen shape and colour as a dot (DOT). Colours follow the crit tier.
+    private void drawDamageMarks(Canvas canvas) {
+        if (damageIndicatorMode == DAMAGE_IND_OFF) return;
+        for (float[] m : damageMarks) {
+            int alpha = (int) (255 * Math.max(0f, m[2] / CRIT_MARK_TIME));
+            int tier = (int) m[3];
+            if (damageIndicatorMode == DAMAGE_IND_DOT) {
+                drawDamageDot(canvas, m[0], m[1], alpha);
+            } else {
+                int base = tier >= 3 ? 0xFFFF1744 : tier == 2 ? 0xFFFFEB3B : 0xFFFFFFFF;
+                damageNumberPaint.setStyle(Paint.Style.FILL);
+                damageNumberPaint.setTextAlign(Paint.Align.CENTER);
+                damageNumberPaint.setTextSize(34f);
+                damageNumberPaint.setColor(base);
+                damageNumberPaint.setAlpha(alpha);
+                canvas.drawText(formatDamage(m[4]), m[0], m[1] + 12f, damageNumberPaint);
+            }
+        }
+        damageNumberPaint.setAlpha(255);
+    }
+
+    // The dot uses the shape and colour chosen in the cosmetics DOTS page
+    private void drawDamageDot(Canvas canvas, float x, float y, int alpha) {
+        int color = Color.parseColor(PLAYER_COLOR_HEX[dotColorChoice]);
+        drawShapeIconAlpha(canvas, dotShapeChoice, x, y, DAMAGE_DOT_RADIUS, color, alpha,
+                dotColorChoice == PLAYER_COLOR_BLACK);
+    }
+
+    // Whole numbers for hits of 10 and up, one decimal below that so small hits do not show as 0
+    private static String formatDamage(float damage) {
+        if (damage >= 10f) return formatNumber(damage);
+        return String.format(Locale.US, "%.1f", damage);
     }
 
     // Shop and purchase banner. Drawn last in drawScene so it sits above the darkened shop overlays.
@@ -3370,21 +3487,42 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         return mainSlot;
     }
 
-    // Every 3 minutes: enemy movement speed is halved, and the speed cut is added flat to every
-    // enemy's health, contact damage and reward. Enemies already on the field are changed too.
+    // Every 3 minutes enemy speed drops to ENEMY_SPEED_RESET_FRACTION of the peak it reached, and the speed lost is
+    // added flat to every enemy's health, contact damage and reward. Enemies already on the field slow by the same share.
+    // The old version multiplied the whole linear ramp by 0.5 each step, so the speed kept shrinking after a few steps.
     private void applyEnemyScalingStep() {
-        float normalSpeedNow = (ENEMY_BASE_SPEED + gameTime * ENEMY_SPEED_PER_SEC) * enemyMultiplier() * enemySpeedScale;
-        float cut = normalSpeedNow * 0.5f;
-        enemySpeedScale *= 0.5f;
+        float peak = enemyBaseSpeedNow();
+        float cut = (peak - peak * ENEMY_SPEED_RESET_FRACTION) * enemyMultiplier();
+        enemyCycleStartSpeed = peak * ENEMY_SPEED_RESET_FRACTION;
+        enemyCycleStartTime = gameTime;
+        enemyScaleSteps++;
         enemyFlatBonus += cut;
         for (Enemy e : enemies) {
-            e.speed *= 0.5f;
-            e.baseSpeed *= 0.5f;
+            e.speed *= ENEMY_SPEED_RESET_FRACTION;
+            e.baseSpeed *= ENEMY_SPEED_RESET_FRACTION;
             e.health += cut;
             e.maxHealth += cut;
             e.damage += cut;
             e.reward += Math.round(cut);
         }
+    }
+
+    // Base enemy speed right now: climbs from the start of the current cycle
+    private float enemyBaseSpeedNow() {
+        return enemyCycleStartSpeed + ENEMY_SPEED_PER_SEC * (gameTime - enemyCycleStartTime);
+    }
+
+    // Current enemy speed as a share of the plain linear ramp. Bosses scale their speed by this.
+    private float enemySpeedScale() {
+        return enemyBaseSpeedNow() / (ENEMY_BASE_SPEED + gameTime * ENEMY_SPEED_PER_SEC);
+    }
+
+    // Start speed of cycle 'steps'. Each cycle climbs ENEMY_SPEED_PER_SEC * ENEMY_SCALE_INTERVAL, and each step resets
+    // to a fraction of the peak, so the start converges on a fixed value and the closed form is exact.
+    private static float speedAtCycleStart(int steps) {
+        float climb = ENEMY_SPEED_PER_SEC * ENEMY_SCALE_INTERVAL;
+        float fixed = ENEMY_SPEED_RESET_FRACTION * climb / (1f - ENEMY_SPEED_RESET_FRACTION);
+        return fixed + (ENEMY_BASE_SPEED - fixed) * (float) Math.pow(ENEMY_SPEED_RESET_FRACTION, steps);
     }
 
     // One spawn path for the regular enemy types. Per type: {radius, speed x, health x, contact damage x, reward x}.
@@ -3404,7 +3542,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         float damage = (8f + gameTime * 0.4f) * dmgMul * m + enemyFlatBonus;
         int reward = Math.round(rewardMul * (3 + (int) (gameTime / 15)) * m + enemyFlatBonus);
         float hp = health * hpMul * m + enemyFlatBonus;
-        enemies.add(new Enemy(pos[0], pos[1], radius, speed * speedMul * m * enemySpeedScale, hp, hp, damage, reward, type));
+        enemies.add(new Enemy(pos[0], pos[1], radius, speed * speedMul * m, hp, hp, damage, reward, type));
     }
 
     private void spawnMiniBoss() {
@@ -3413,7 +3551,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
         // Stronger than normal enemies
         float health = (120f + gameTime * 8f) * m + enemyFlatBonus;
-        float speed = (70f + gameTime * 3f) * m * enemySpeedScale;
+        float speed = (70f + gameTime * 3f) * m * enemySpeedScale();
         float damage = (18f + gameTime * 0.7f) * m + enemyFlatBonus;
         int reward = Math.round((25 + (int) (gameTime / 8)) * m + enemyFlatBonus);
 
@@ -3485,11 +3623,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         }
     }
 
-    // Regular enemies are shifted in hue once per 3-minute scaling step. The step count is
-    // recovered from the enemy speed scale, which halves at each step.
+    // Regular enemies are shifted in hue once per 3-minute scaling step
     private int enemyScaleStage() {
-        if (enemySpeedScale >= 1f) return 0;
-        return Math.round((float) (-Math.log(enemySpeedScale) / Math.log(2)));
+        return enemyScaleSteps;
     }
 
     // Base colour shifted by the current palette hue. Bosses keep their own colours.
@@ -3578,7 +3714,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
         float levelScale = bossLevelScale(level);
         float health = (BOSS_BASE_HEALTH + gameTime * 15f) * m * MAIN_BOSS_BUFF * levelScale;
-        float speed = (55f + gameTime * 2.2f) * m * enemySpeedScale;
+        float speed = (55f + gameTime * 2.2f) * m * enemySpeedScale();
         float damage = (BOSS_BASE_DAMAGE + gameTime * 1.1f) * m * MAIN_BOSS_BUFF * levelScale + enemyFlatBonus + bossBaseBonus;
         int reward = Math.round((80 + (int) (gameTime / 5)) * m + enemyFlatBonus);
         float radius = 58f;
@@ -3813,6 +3949,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
 
         // Crit X marks and the dodge word sit over the world, under the menus and shop overlays
         drawCritMarks(canvas);
+        drawDamageMarks(canvas);
         if (dodgeTextTimer > 0f) {
             smallText.setTextSize(26f);
             smallText.setColor(COLOR_TEXT);
@@ -4056,7 +4193,12 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     // The same icon in any colour. 'outline' adds a light edge, for dark colours.
     private void drawShapeIconInColor(Canvas canvas, int shape, float x, float y, float r, int color,
                                       boolean owned, boolean outline) {
-        int alpha = owned ? 255 : 90;
+        drawShapeIconAlpha(canvas, shape, x, y, r, color, owned ? 255 : 90, outline);
+    }
+
+    // The same icon at a given alpha (used by the fading damage dot)
+    private void drawShapeIconAlpha(Canvas canvas, int shape, float x, float y, float r, int color,
+                                    int alpha, boolean outline) {
         boolean spiral = shape == PLAYER_SHAPE_SPIRAL;
         if (spiral) {
             tileIconPaint.setStyle(Paint.Style.STROKE);
@@ -4088,6 +4230,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             case CAT_PLAYER_SHAPE: return shapeOwnedAt(index);
             case CAT_PLAYER_COLOR: return colorOwnedAt(index);
             case CAT_BG: return (bgOwned & (1 << index)) != 0;
+            case CAT_DOT_SHAPE: return (dotShapeOwned & (1 << index)) != 0;
+            case CAT_DOT_COLOR: return (dotColorOwned & (1 << index)) != 0;
             default: return (enemyShapeOwned[enemyType] & (1 << index)) != 0;
         }
     }
@@ -4097,6 +4241,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             case CAT_PLAYER_SHAPE: return shapeChoice == index;
             case CAT_PLAYER_COLOR: return colorChoice == index;
             case CAT_BG: return bgChoice == index;
+            case CAT_DOT_SHAPE: return dotShapeChoice == index;
+            case CAT_DOT_COLOR: return dotColorChoice == index;
             default: return enemyShapeChoice[enemyType] == index;
         }
     }
@@ -4104,8 +4250,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private String cosmeticName(int category, int index) {
         switch (category) {
             case CAT_PLAYER_SHAPE:
-            case CAT_ENEMY_SHAPE: return PLAYER_SHAPE_NAMES[index];
-            case CAT_PLAYER_COLOR: return PLAYER_COLOR_NAMES[index];
+            case CAT_ENEMY_SHAPE:
+            case CAT_DOT_SHAPE: return PLAYER_SHAPE_NAMES[index];
+            case CAT_PLAYER_COLOR:
+            case CAT_DOT_COLOR: return PLAYER_COLOR_NAMES[index];
             default: return BG_NAMES[index];
         }
     }
@@ -4119,6 +4267,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 case CAT_PLAYER_SHAPE: shapeChoice = index; break;
                 case CAT_PLAYER_COLOR: colorChoice = index; break;
                 case CAT_BG: bgChoice = index; break;
+                case CAT_DOT_SHAPE: dotShapeChoice = index; break;
+                case CAT_DOT_COLOR: dotColorChoice = index; break;
                 default: enemyShapeChoice[enemyType] = index; break;
             }
             applyCosmeticColors();
@@ -4136,6 +4286,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 case CAT_PLAYER_SHAPE: shapeOwned |= 1 << index; break;
                 case CAT_PLAYER_COLOR: colorOwned |= 1 << index; break;
                 case CAT_BG: bgOwned |= 1 << index; break;
+                case CAT_DOT_SHAPE: dotShapeOwned |= 1 << index; break;
+                case CAT_DOT_COLOR: dotColorOwned |= 1 << index; break;
                 default: enemyShapeOwned[enemyType] |= 1 << index; break;
             }
             buttonClickVibe();
@@ -4218,7 +4370,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                     return;
                 }
             }
-        } else {
+        } else if (cosmeticsPage == PAGE_ENEMIES) {
             for (int t = 0; t < ENEMY_TYPE_COUNT; t++) {
                 if (inside(cosmeticGridRect(t, ENEMY_TYPE_COUNT, top + 300f, 150f), x, y)) {
                     cosmeticsEnemyType = t;
@@ -4228,6 +4380,20 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             for (int i = 0; i < PLAYER_SHAPE_COUNT; i++) {
                 if (inside(cosmeticGridRect(i, PLAYER_SHAPE_COUNT, top + 505f, 170f), x, y)) {
                     tapCosmetic(CAT_ENEMY_SHAPE, i, cosmeticsEnemyType);
+                    return;
+                }
+            }
+        } else {
+            // DOTS page: same layout as the PLAYER page
+            for (int i = 0; i < PLAYER_SHAPE_COUNT; i++) {
+                if (inside(cosmeticGridRect(i, PLAYER_SHAPE_COUNT, top + 300f, 170f), x, y)) {
+                    tapCosmetic(CAT_DOT_SHAPE, i, 0);
+                    return;
+                }
+            }
+            for (int i = 0; i < PLAYER_COLOR_COUNT; i++) {
+                if (inside(cosmeticGridRect(i, PLAYER_COLOR_COUNT, top + 525f, 170f), x, y)) {
+                    tapCosmetic(CAT_DOT_COLOR, i, 0);
                     return;
                 }
             }
@@ -4269,6 +4435,20 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                     drawCosmeticTile(canvas, cosmeticGridRect(i, BG_COUNT, top + 300f, 170f),
                             BG_NAMES[i], CAT_BG, i, 0, ICON_BG);
                 }
+            } else if (cosmeticsPage == PAGE_DOTS) {
+                drawCenteredText(canvas, "DOT SHAPE", top + 285f, smallText);
+                for (int i = 0; i < PLAYER_SHAPE_COUNT; i++) {
+                    drawCosmeticTile(canvas, cosmeticGridRect(i, PLAYER_SHAPE_COUNT, top + 300f, 170f),
+                            PLAYER_SHAPE_NAMES[i], CAT_DOT_SHAPE, i, 0, ICON_DOT_SHAPE);
+                }
+                drawCenteredText(canvas, "DOT COLOUR", top + 510f, smallText);
+                for (int i = 0; i < PLAYER_COLOR_COUNT; i++) {
+                    drawCosmeticTile(canvas, cosmeticGridRect(i, PLAYER_COLOR_COUNT, top + 525f, 170f),
+                            PLAYER_COLOR_NAMES[i], CAT_DOT_COLOR, i, 0, ICON_DOT_COLOR);
+                }
+                // Only used when the damage indicator is set to DOT in settings
+                smallText.setTextSize(24f);
+                drawCenteredText(canvas, "Shown when damage indicator is DOT", top + 730f, smallText);
             } else {
                 drawCenteredText(canvas, "ENEMY TYPE", top + 285f, smallText);
                 for (int t = 0; t < ENEMY_TYPE_COUNT; t++) {
@@ -4310,6 +4490,12 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 drawShapeIcon(canvas, index, cx, iy, rad, colorChoice, owned);
                 break;
             case ICON_COLOR:
+                drawShapeIcon(canvas, PLAYER_SHAPE_CIRCLE, cx, iy, rad, index, owned);
+                break;
+            case ICON_DOT_SHAPE:
+                drawShapeIcon(canvas, index, cx, iy, rad, dotColorChoice, owned);
+                break;
+            case ICON_DOT_COLOR:
                 drawShapeIcon(canvas, PLAYER_SHAPE_CIRCLE, cx, iy, rad, index, owned);
                 break;
             case ICON_BG:
@@ -4733,6 +4919,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 "Turn speed: " + Math.round(movementSpeed / playerRadius * 180f / Math.PI) + " deg/s",
                 String.format("Crit chance: %d%%", Math.round(critChance * 100f)),
                 String.format("Crit damage: x%.1f", critDamage),
+                String.format("Accuracy: %d%%", Math.round(accuracy * 100f)),
         };
         String[] charRight = {
                 String.format("Shield regen: %.1f/s", shieldRegen),
