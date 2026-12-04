@@ -17,6 +17,7 @@ public class Projectile {
     public float damageScale = 1f;   // multiplier on this shot's damage
     public int homingPicks = 0;      // enemies this shot may lock onto: one per Homing stack
     public int relayLeft = 0;        // Relay teleports left: one per Bounce stack
+    public float carryDamage = 0f;   // Double Tap: a second hit whose target died first, added to the next hit
     public float driftX, driftY;     // momentum from the character's turning; cleared on a bounce
 
     public Projectile(float x, float y, float vx, float vy, Enemy target) {

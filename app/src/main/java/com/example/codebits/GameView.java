@@ -2138,10 +2138,19 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             }
 
             if (hit != null) {
-                int critTier = applyShotHit(p, hit);
-                // Homing + Pierce: a homing shot hits twice. The second hit only lands if the enemy survived the first.
-                if (p.homing && legendaryStacks[LEG_PIERCE] > 0 && hit.health > 0f) {
-                    critTier = Math.max(critTier, applyShotHit(p, hit));
+                // A carried Double Tap hit is added to this hit as extra damage
+                float rolled = rollShotDamage(p) + p.carryDamage;
+                p.carryDamage = 0f;
+                int critTier = dealShotDamage(hit, rolled, lastCritTier);
+                // Homing + Pierce (Double Tap): a homing shot hits twice. If the enemy dies from the first hit,
+                // the second hit's damage is kept and added to the shot's next hit.
+                if (p.homing && legendaryStacks[LEG_PIERCE] > 0) {
+                    if (hit.health > 0f) {
+                        float second = rollShotDamage(p);
+                        critTier = Math.max(critTier, dealShotDamage(hit, second, lastCritTier));
+                    } else {
+                        p.carryDamage += rollShotDamage(p);
+                    }
                 }
                 p.struck.add(hit);
                 // Homing + Bounce (Relay): on a hit, a homing shot jumps to the nearest other enemy and keeps its momentum.
@@ -2202,9 +2211,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         projectiles.addAll(spawnedShots);
     }
 
-    // One hit from a shot on an enemy: crit rolls, shield, health, run stats and the damage indicator. Returns the crit tier.
-    private int applyShotHit(Projectile p, Enemy hit) {
-        // A shield pool (Colossus) takes the hit before health does
+    private int lastCritTier = 0;   // crit tier of the most recent roll (see rollShotDamage)
+
+    // Rolls one hit's damage: attack, damage multiplier and crits. The crit tier is left in lastCritTier.
+    private float rollShotDamage(Projectile p) {
         // Run Dmg Multiplier stacks add to the combo multiplier and are not reset by taking damage
         float hitDamage = attackDamage * (damageMultiplier + runStatStacks[RUN_STAT_DMG_MULT] * RUN_DMG_MULT_BONUS) * p.damageScale;
         int critTier = 0;   // 1 crit (white X), 2 super (yellow X), 3 hyper (red X)
@@ -2223,7 +2233,13 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             hitDamage *= HYPER_CRIT_MULTIPLIER;
             critTier = 3;
         }
-        // The damage indicator shows the whole hit, including any part a shield absorbs
+        lastCritTier = critTier;
+        return hitDamage;
+    }
+
+    // Applies a rolled hit to an enemy: shield, health, run stats and the damage indicator. Returns the crit tier.
+    private int dealShotDamage(Enemy hit, float hitDamage, int critTier) {
+        // The damage indicator shows the whole hit, including any part a shield absorbs. A shield pool (Colossus) takes the hit first.
         float shownDamage = hitDamage;
         if (hit.shield > 0f) {
             float absorbed = Math.min(hit.shield, hitDamage);
@@ -2816,7 +2832,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final float BOUNCE_JITTER = 0.35f;     // radians (about 20 degrees) either way, on each bounce
     // Enemy movement: base speed, plus this much more per second of the round
     private static final float ENEMY_BASE_SPEED = 60f;
-    private static final float ENEMY_SPEED_PER_SEC = 6f;   // was 7.5: slower climb so speed is manageable near 4 minutes
+    private static final float ENEMY_SPEED_PER_SEC = 5f;   // was 7.5, then 6: slower climb so speed is manageable near 4 minutes
     // Dodge from the Dodge stat code: diminishing returns, approaching this cap but never reaching it
     private static final float STAT_DODGE_CAP = 0.49f;
     // Cosmetics: the shop costs 10 billion to unlock, each shape and colour 1 billion
@@ -2846,8 +2862,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final float HOMING_TURN_RATE = (float) Math.toRadians(360.0);
     private static final float ECHO_DAMAGE_SCALE = 0.5f;     // Echo shots from Homing + Splitter hit at half damage
     // Momentum: shots inherit a little of the character's turning (px/s per rad/s), capped as a share of shot speed
-    private static final float MOMENTUM_PER_TURN = 40f;
-    private static final float MOMENTUM_MAX_FRACTION = 0.05f;
+    private static final float MOMENTUM_PER_TURN = 60f;
+    private static final float MOMENTUM_MAX_FRACTION = 0.08f;
     // Auto Next Round: countdown after a run ends, and the height of its toggle bar on the death shop
     private static final float AUTO_NEXT_DELAY = 10f;
     private static final float AUTO_NEXT_BAR_H = 72f;
