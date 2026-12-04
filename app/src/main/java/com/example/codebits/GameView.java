@@ -159,8 +159,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final int LEG_BOUNCE = 0;
     private static final int LEG_PIERCE = 1;
     private static final int LEG_SPLITTER = 2;
-    private static final int LEG_COUNT = 3;
-    private static final String[] LEG_NAMES = {"Bounce", "Pierce", "Splitter"};
+    private static final int LEG_HOMING = 3;
+    private static final int LEG_COUNT = 4;
+    private static final String[] LEG_NAMES = {"Bounce", "Pierce", "Splitter", "Homing"};
     private static final float BANNER_TIME = 2.5f;
 
     // A run in progress is saved here (seconds of game time between periodic saves)
@@ -322,6 +323,9 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private float lastDamageGameTime = 0f; // game time of last hit of any kind (shield regen delay)
     private float lastAttackGameTime = 0f;
     private float aimAngle = (float) -Math.PI / 2f;  // current aim direction in radians (starts pointing up)
+    private float aimTurnRate = 0f;                  // rad/s the character turned this frame (shots inherit a little)
+    boolean autoNextRound = false;                   // death shop toggle: start the next run on its own
+    private float autoNextTimer = -1f;               // countdown on the death shop; -1 when not counting
     private float aimDirX = 0f;                      // unit vector derived from aimAngle
     private float aimDirY = -1f;
     private volatile boolean firePressed = false;    // shooting now: FIRE held or auto-fire on
@@ -684,6 +688,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         hudSizeIndex            = Math.max(0, Math.min(HUD_SIZE_NAMES.length - 1, prefs.getInt("hudSize", 1)));
         vibrationEnabled        = prefs.getBoolean("vibrationEnabled", true);
         critIndicatorOn         = prefs.getBoolean("critIndicatorOn", true);
+        autoNextRound           = prefs.getBoolean("autoNextRound", false);
         damageIndicatorMode     = Math.max(DAMAGE_IND_OFF, Math.min(DAMAGE_IND_DOT, prefs.getInt("damageIndicatorMode", DAMAGE_IND_NUMBERS)));
         multiplierUnlocked      = prefs.getBoolean("multiplierUnlocked", false);
         tutorialSeen            = prefs.getBoolean("tutorialSeen", false);
@@ -790,6 +795,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 .putBoolean("tutorialSeen", tutorialSeen)
                 .putBoolean("vibrationEnabled", vibrationEnabled)
                 .putBoolean("critIndicatorOn", critIndicatorOn)
+                .putBoolean("autoNextRound", autoNextRound)
                 .putInt("damageIndicatorMode", damageIndicatorMode)
                 .putInt("highscore", highscore)
                 .putFloat("totalRoundTime", totalRoundTime)
@@ -1227,6 +1233,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     }
 
     private void handleDeathShopClick(float x, float y) {
+        if (deathPage == 0 && inside(autoNextRect(), x, y)) {
+            toggleAutoNextRound();
+            return;
+        }
         if (deathPage == 0 && inside(unlockAllRect(), x, y)) {
             unlockAllStats();
             return;
@@ -1389,7 +1399,28 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         // The death shop has an UNLOCK ALL bar above the list
         boolean barShown = showUpgradeScreen || (showMenu && showCharacter);   // death shop and character menu
         float bar = barShown ? SHOP_UNLOCK_BAR_H : 0f;
-        return new float[]{p[0] + 10f, p[1] + SHOP_HEADER_H + bar, p[2] - 10f, p[3] - SHOP_FOOTER_H};
+        float autoBar = (showUpgradeScreen && deathPage == 0) ? AUTO_NEXT_BAR_H : 0f;
+        return new float[]{p[0] + 10f, p[1] + SHOP_HEADER_H + bar, p[2] - 10f, p[3] - SHOP_FOOTER_H - autoBar};
+    }
+
+    // Auto Next Round toggle on the death shop, between the list and the footer
+    private float[] autoNextRect() {
+        float[] p = shopPanelRect();
+        return new float[]{p[0] + 30f, p[3] - SHOP_FOOTER_H - AUTO_NEXT_BAR_H + 8f, p[2] - 30f, p[3] - SHOP_FOOTER_H - 8f};
+    }
+
+    // Tap to turn Auto Next Round on or off. When on, the countdown shows here after a run ends.
+    private void toggleAutoNextRound() {
+        autoNextRound = !autoNextRound;
+        autoNextTimer = -1f;
+        buttonClickVibe();
+        saveUpgrades();
+    }
+
+    private void drawAutoNextToggle(Canvas canvas) {
+        String label = !autoNextRound ? "AUTO NEXT ROUND: OFF"
+                : "AUTO NEXT ROUND: ON  (next in " + (int) Math.ceil(autoNextTimer < 0f ? AUTO_NEXT_DELAY : autoNextTimer) + "s)";
+        drawButtonFace(canvas, autoNextRect(), label, autoNextRound, 0.8f);
     }
 
     // UNLOCK ALL bar on the death shop, between the header and the list
@@ -1776,6 +1807,18 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         updateShopRepeat();
         updateStatHold();
         if (bannerTimer > 0f) bannerTimer -= deltaTime;   // counts down in the shop too, so the banner shows above it
+        // Auto Next Round: once a run has ended, the next run starts by itself when the countdown reaches zero
+        if (showUpgradeScreen && autoNextRound) {
+            if (autoNextTimer < 0f) autoNextTimer = AUTO_NEXT_DELAY;
+            autoNextTimer -= deltaTime;
+            if (autoNextTimer <= 0f) {
+                autoNextTimer = -1f;
+                showUpgradeScreen = false;
+                restartRun();
+            }
+        } else {
+            autoNextTimer = -1f;
+        }
         if (!inRound()) return;
 
         deltaTime *= settings.gameSpeedMultiplier();   // settings slider: everything in the round runs on this clock
@@ -2000,6 +2043,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             adx = aimAt.x - playerX;
             ady = aimAt.y - playerY;
         }
+        float aimBefore = aimAngle;
         {
             if (adx != 0f || ady != 0f) {
                 float targetAngle = (float) Math.atan2(ady, adx);
@@ -2018,10 +2062,22 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             }
         }
 
+        float turned = aimAngle - aimBefore;
+        while (turned > Math.PI) turned -= 2f * Math.PI;
+        while (turned < -Math.PI) turned += 2f * Math.PI;
+        aimTurnRate = deltaTime > 0f ? turned / deltaTime : 0f;
+
         // Shooting: whenever FIRE is held or auto-fire is on, along the facing direction
         float attackInterval = 1f / attackSpeed;
         if ((firePointerId != -1 || autoFire || aimPointerId != -1) && gameTime - lastAttackGameTime >= attackInterval) {
             float speed = projectileSpeed;
+            // Homing: each stack gives each shot a 10% chance to home
+            float homingChance = clamp01(HOMING_CHANCE_PER_STACK * legendaryStacks[LEG_HOMING]);
+            // Momentum: a small share of the character's turning, pushed sideways from the aim
+            float drift = Math.max(-speed * MOMENTUM_MAX_FRACTION,
+                    Math.min(speed * MOMENTUM_MAX_FRACTION, aimTurnRate * MOMENTUM_PER_TURN));
+            float driftX = (float) -Math.sin(aimAngle) * drift;
+            float driftY = (float) Math.cos(aimAngle) * drift;
             // Splitter: one stream plus one per splitter stack, spaced evenly around the player.
             // The first stream keeps the aim direction. Accuracy above 100% closes the spacing toward it:
             // each extra stream needs another 100% to be fully aligned. Accuracy below 100% deviates each shot at random.
@@ -2040,6 +2096,11 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 );
                 shot.bouncesLeft = legendaryStacks[LEG_BOUNCE];
                 shot.piercesLeft = legendaryStacks[LEG_PIERCE];
+                shot.driftX = driftX;
+                shot.driftY = driftY;
+                shot.homing = homingChance > 0f && random.nextFloat() < homingChance;
+                shot.homingPicks = legendaryStacks[LEG_HOMING];
+                shot.relayLeft = legendaryStacks[LEG_BOUNCE];
                 // Synergies on the extra splitter streams: Crossfire (+1 bounce) and Barrage (+1 pierce)
                 if (i > 0) {
                     if (legendaryStacks[LEG_BOUNCE] > 0) shot.bouncesLeft++;
@@ -2055,10 +2116,11 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         List<Projectile> spawnedShots = new ArrayList<>();   // Barrage copies, added after the loop
         while (projIt.hasNext()) {
             Projectile p = projIt.next();
+            if (p.homing) steerHoming(p, deltaTime, spawnedShots);
             float startX = p.x;
             float startY = p.y;
-            p.x += p.vx * deltaTime;
-            p.y += p.vy * deltaTime;
+            p.x += (p.vx + p.driftX) * deltaTime;
+            p.y += (p.vy + p.driftY) * deltaTime;
 
             // Sweep the whole step instead of only testing the end point. At high projectile
             // speeds a point test lets shots tunnel through enemies, which looks like a miss.
@@ -2076,45 +2138,36 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             }
 
             if (hit != null) {
-                // A shield pool (Colossus) takes the hit before health does
-                // Run Dmg Multiplier stacks add to the combo multiplier and are not reset by taking damage
-                float hitDamage = attackDamage * (damageMultiplier + runStatStacks[RUN_STAT_DMG_MULT] * RUN_DMG_MULT_BONUS);
-                int critTier = 0;   // 1 crit (white X), 2 super (yellow X), 3 hyper (red X)
-                if (random.nextFloat() < critRate()) {
-                    hitDamage *= critDamage;
-                    critTier = 1;
-                    // Crits feed the combo, like kills do (only once the multiplier is unlocked)
-                    if (multiplierUnlocked) damageMultiplier += CRIT_MULTI_STEP;
+                int critTier = applyShotHit(p, hit);
+                // Homing + Pierce: a homing shot hits twice. The second hit only lands if the enemy survived the first.
+                if (p.homing && legendaryStacks[LEG_PIERCE] > 0 && hit.health > 0f) {
+                    critTier = Math.max(critTier, applyShotHit(p, hit));
                 }
-                // Super and hyper crits apply after every other damage modifier
-                if (random.nextFloat() < superCritRate()) {
-                    hitDamage *= SUPER_CRIT_MULTIPLIER;
-                    critTier = 2;
-                }
-                if (random.nextFloat() < hyperCritRate()) {
-                    hitDamage *= HYPER_CRIT_MULTIPLIER;
-                    critTier = 3;
-                }
-                // The damage indicator shows the whole hit, including any part a shield absorbs
-                float shownDamage = hitDamage;
-                if (hit.shield > 0f) {
-                    float absorbed = Math.min(hit.shield, hitDamage);
-                    hit.shield -= absorbed;
-                    hitDamage -= absorbed;
-                }
-                hit.health -= hitDamage;
-                roundDamageDealt += hitDamage;
-                roundBiggestHit = Math.max(roundBiggestHit, hitDamage);
-                if (critTier > 0) roundCrits++;
-                spawnDamageMark(hit, shownDamage, critTier);
                 p.struck.add(hit);
-                // Pierce: the shot keeps flying until its pierce stacks are used up
-                if (p.piercesLeft > 0) {
+                // Homing + Bounce (Relay): on a hit, a homing shot jumps to the nearest other enemy and keeps its momentum.
+                // Each jump uses one charge (charges = Bounce stacks). With no charges left, the shot disappears on its next hit.
+                boolean relayActive = p.homing && legendaryStacks[LEG_BOUNCE] > 0;
+                Enemy relay = (relayActive && p.relayLeft > 0) ? nearestEnemy(p.x, p.y, hit) : null;
+                if (relayActive && p.relayLeft <= 0) {
+                    projIt.remove();
+                } else if (relay != null) {
+                    p.relayLeft--;
+                    p.x = relay.x;
+                    p.y = relay.y;
+                    p.lockTarget = relay;
+                } else if (p.piercesLeft > 0) {
+                    // Pierce: the shot keeps flying until its pierce stacks are used up
                     p.piercesLeft--;
                     // Barrage (Pierce + Splitter): a piercing shot splits in two. The copy cannot split again.
                     if (!p.isCopy && legendaryStacks[LEG_PIERCE] > 0 && legendaryStacks[LEG_SPLITTER] > 0) {
                         Projectile copy = new Projectile(p.x, p.y, p.vx, p.vy, p.target);
                         copy.isCopy = true;
+                        copy.driftX = p.driftX;
+                        copy.driftY = p.driftY;
+                        copy.homing = p.homing;
+                        copy.lockTarget = p.lockTarget;
+                        copy.homingPicks = p.homingPicks;
+                        copy.relayLeft = p.relayLeft;
                         copy.bouncesLeft = p.bouncesLeft;
                         copy.piercesLeft = p.piercesLeft;
                         copy.struck.addAll(p.struck);
@@ -2125,6 +2178,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                     // Crossfire (Bounce + Splitter): the shot bounces off the enemy it hit instead of stopping
                     bounceOffEnemy(p, hit);
                     p.bouncesLeft--;
+                    p.driftX = 0f;
+                    p.driftY = 0f;
                 } else {
                     projIt.remove();
                 }
@@ -2134,8 +2189,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                     enemies.remove(hit);
                 }
             } else if (p.bouncesLeft > 0 && bounceOffEdge(p)) {
-                // Bounce: reflected back onto the screen, costs one bounce stack
+                // Bounce: reflected back onto the screen, costs one bounce stack. Momentum ends here.
                 p.bouncesLeft--;
+                p.driftX = 0f;
+                p.driftY = 0f;
                 // Ricochet (Bounce + Pierce): a bounce clears the shot's memory, so it can hit enemies again
                 if (legendaryStacks[LEG_BOUNCE] > 0 && legendaryStacks[LEG_PIERCE] > 0) p.struck.clear();
             } else if (p.x < worldLeft() - 50 || p.x > worldRight() + 50 || p.y < worldTop() - 50 || p.y > worldBottom() + 50) {
@@ -2143,6 +2200,101 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             }
         }
         projectiles.addAll(spawnedShots);
+    }
+
+    // One hit from a shot on an enemy: crit rolls, shield, health, run stats and the damage indicator. Returns the crit tier.
+    private int applyShotHit(Projectile p, Enemy hit) {
+        // A shield pool (Colossus) takes the hit before health does
+        // Run Dmg Multiplier stacks add to the combo multiplier and are not reset by taking damage
+        float hitDamage = attackDamage * (damageMultiplier + runStatStacks[RUN_STAT_DMG_MULT] * RUN_DMG_MULT_BONUS) * p.damageScale;
+        int critTier = 0;   // 1 crit (white X), 2 super (yellow X), 3 hyper (red X)
+        if (random.nextFloat() < critRate()) {
+            hitDamage *= critDamage;
+            critTier = 1;
+            // Crits feed the combo, like kills do (only once the multiplier is unlocked)
+            if (multiplierUnlocked) damageMultiplier += CRIT_MULTI_STEP;
+        }
+        // Super and hyper crits apply after every other damage modifier
+        if (random.nextFloat() < superCritRate()) {
+            hitDamage *= SUPER_CRIT_MULTIPLIER;
+            critTier = 2;
+        }
+        if (random.nextFloat() < hyperCritRate()) {
+            hitDamage *= HYPER_CRIT_MULTIPLIER;
+            critTier = 3;
+        }
+        // The damage indicator shows the whole hit, including any part a shield absorbs
+        float shownDamage = hitDamage;
+        if (hit.shield > 0f) {
+            float absorbed = Math.min(hit.shield, hitDamage);
+            hit.shield -= absorbed;
+            hitDamage -= absorbed;
+        }
+        hit.health -= hitDamage;
+        roundDamageDealt += hitDamage;
+        roundBiggestHit = Math.max(roundBiggestHit, hitDamage);
+        if (critTier > 0) roundCrits++;
+        spawnDamageMark(hit, shownDamage, critTier);
+        return critTier;
+    }
+
+    // Homing: the shot locks onto the nearest enemy and turns toward it at a limited rate, so it curves rather than snaps.
+    // It keeps the lock until that enemy dies, then locks the nearest enemy again. With Splitter, each new lock
+    // (after the first) also fires an Echo.
+    private void steerHoming(Projectile p, float dt, List<Projectile> spawned) {
+        if (p.lockTarget == null || !enemies.contains(p.lockTarget)) {
+            // Each Homing stack allows one target pick. With none left, the shot keeps its momentum and flies straight.
+            if (p.homingPicks <= 0) {
+                p.lockTarget = null;
+                return;
+            }
+            Enemy next = nearestEnemy(p.x, p.y, null);
+            if (next == null) return;
+            p.homingPicks--;
+            if (p.lockTarget != null && legendaryStacks[LEG_SPLITTER] > 0 && !p.isEcho) {
+                // Homing + Splitter (Echo): a weaker shot heads for the nearest enemy other than the new lock
+                Enemy echoTarget = nearestEnemy(p.x, p.y, next);
+                spawnEcho(p, echoTarget != null ? echoTarget : next, spawned);
+            }
+            p.lockTarget = next;
+        }
+        float speed = (float) Math.hypot(p.vx, p.vy);
+        if (speed <= 0f) return;
+        float heading = (float) Math.atan2(p.vy, p.vx);
+        float diff = (float) Math.atan2(p.lockTarget.y - p.y, p.lockTarget.x - p.x) - heading;
+        while (diff > Math.PI) diff -= 2f * Math.PI;
+        while (diff < -Math.PI) diff += 2f * Math.PI;
+        float maxTurn = HOMING_TURN_RATE * dt;
+        float a = heading + Math.max(-maxTurn, Math.min(maxTurn, diff));
+        p.vx = (float) Math.cos(a) * speed;
+        p.vy = (float) Math.sin(a) * speed;
+    }
+
+    // Homing + Splitter (Echo): a weaker, straight shot from the homing shot toward target. Echoes never echo.
+    private void spawnEcho(Projectile p, Enemy target, List<Projectile> spawned) {
+        float a = (float) Math.atan2(target.y - p.y, target.x - p.x);
+        Projectile echo = new Projectile(p.x, p.y, (float) Math.cos(a) * projectileSpeed,
+                (float) Math.sin(a) * projectileSpeed, target);
+        echo.isEcho = true;
+        echo.damageScale = ECHO_DAMAGE_SCALE;
+        spawned.add(echo);
+    }
+
+    // Closest enemy to (x, y) that can be hit, skipping 'exclude'. Null when there is none.
+    private Enemy nearestEnemy(float x, float y, Enemy exclude) {
+        Enemy best = null;
+        float bestD = Float.MAX_VALUE;
+        for (Enemy e : enemies) {
+            if (e == exclude || invulnerable(e)) continue;
+            float dx = e.x - x;
+            float dy = e.y - y;
+            float d = dx * dx + dy * dy;
+            if (d < bestD) {
+                bestD = d;
+                best = e;
+            }
+        }
+        return best;
     }
 
     // Reflects a shot off an enemy it just hit. The normal runs from the enemy's centre out to the shot.
@@ -2419,7 +2571,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             // Saves from before the stat pool grew hold only the first 5 stats; the rest stay at 0
             for (int i = 0; i < Math.min(RUN_STAT_COUNT, stats.length()); i++) runStatStacks[i] = stats.getInt(i);
             JSONArray legs = o.getJSONArray("legendary");
-            for (int i = 0; i < LEG_COUNT; i++) legendaryStacks[i] = legs.getInt(i);
+            // Saves from before Homing existed hold only the first 3 legendaries
+            for (int i = 0; i < Math.min(LEG_COUNT, legs.length()); i++) legendaryStacks[i] = legs.getInt(i);
 
             // Rebuild the stats with the run drops in place, then restore health and shield
             applyUpgrades();
@@ -2473,6 +2626,10 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         if (b > 0 && pc > 0) s.append("Ricochet  ");
         if (b > 0 && sp > 0) s.append("Crossfire  ");
         if (pc > 0 && sp > 0) s.append("Barrage  ");
+        int hm = legendaryStacks[LEG_HOMING];
+        if (hm > 0 && b > 0) s.append("Relay  ");
+        if (hm > 0 && pc > 0) s.append("Double Tap  ");
+        if (hm > 0 && sp > 0) s.append("Echo  ");
         return s.toString().trim();
     }
 
@@ -2659,7 +2816,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final float BOUNCE_JITTER = 0.35f;     // radians (about 20 degrees) either way, on each bounce
     // Enemy movement: base speed, plus this much more per second of the round
     private static final float ENEMY_BASE_SPEED = 60f;
-    private static final float ENEMY_SPEED_PER_SEC = 7.5f;
+    private static final float ENEMY_SPEED_PER_SEC = 6f;   // was 7.5: slower climb so speed is manageable near 4 minutes
     // Dodge from the Dodge stat code: diminishing returns, approaching this cap but never reaching it
     private static final float STAT_DODGE_CAP = 0.49f;
     // Cosmetics: the shop costs 10 billion to unlock, each shape and colour 1 billion
@@ -2684,6 +2841,16 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final String[] PAGE_NAMES = {"PLAYER", "BACKGROUND", "ENEMIES", "DOTS"};
     private static final float SPIRAL_LINE = 0.18f;   // spiral line thickness, as a fraction of the shape radius
     private static final float BARRAGE_SPREAD = 0.2f;     // radians the Barrage copy turns away from the original
+    // Homing: each stack gives each shot a 10% chance to home. Homing shots turn toward their enemy at this rate.
+    private static final float HOMING_CHANCE_PER_STACK = 0.10f;
+    private static final float HOMING_TURN_RATE = (float) Math.toRadians(360.0);
+    private static final float ECHO_DAMAGE_SCALE = 0.5f;     // Echo shots from Homing + Splitter hit at half damage
+    // Momentum: shots inherit a little of the character's turning (px/s per rad/s), capped as a share of shot speed
+    private static final float MOMENTUM_PER_TURN = 40f;
+    private static final float MOMENTUM_MAX_FRACTION = 0.05f;
+    // Auto Next Round: countdown after a run ends, and the height of its toggle bar on the death shop
+    private static final float AUTO_NEXT_DELAY = 10f;
+    private static final float AUTO_NEXT_BAR_H = 72f;
     private static final float HUD_BOTTOM = 140f;         // drops above this line land in the HUD, so they cancel
 
     private final int[] consumableInventory = new int[CONS_COUNT];
@@ -5077,6 +5244,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
             drawButton(canvas, unlockAllRect(), allStatsMaxed() ? "ALL STATS MAXED"
                     : "UNLOCK ALL: " + formatNumber(unlockAllStatsCost()));
             drawUpgradeList(canvas);
+            drawAutoNextToggle(canvas);
         } else {
             drawDeathStats(canvas, top);
         }

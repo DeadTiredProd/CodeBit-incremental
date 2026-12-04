@@ -68,7 +68,7 @@ Main Bosses cycle in order: Toxic, Healer, Colossus, Toxic, ...
 
 ## Timed Scaling
 
-- **Every 3 minutes:** enemy movement speed is halved. The speed lost is added as a flat amount to every enemy's health, contact damage and reward (alive and new enemies). Speed and size are not changed. Regular enemies also shift to a new colour palette at each step, so you can see the change.
+- **Every 3 minutes:** enemy movement speed drops to half the peak it reached, then climbs again (the climb is 6 speed per second, was 7.5, so enemies are about 20% slower near the 4 minute mark). The speed lost is added as a flat amount to every enemy's health, contact damage and reward (alive and new enemies). Speed and size are not changed. Regular enemies also shift to a new colour palette at each step, so you can see the change.
 - **Every 4 minutes:** the arena zooms out 5% around the player over 3 seconds. Everything looks smaller and the play area grows. The zoom stops at 50%.
 
 ## Run Drops (removed when the run ends)
@@ -112,6 +112,9 @@ Stat Codes and run stat boosts are lost when you die.
 | Bounce    | Shots bounce off the screen edges, at a varied angle (up to about 20 degrees). Each stack adds one bounce before a shot disappears. |
 | Pierce    | Shots pass through enemies, dealing one hit to each. Each stack adds one more enemy. |
 | Splitter  | Each volley fires one extra stream per stack, spaced evenly around the player. Accuracy above 100% pulls the streams in toward the aim: each extra stream needs another 100% to fully align (see **Accuracy** below). |
+| Homing    | Each stack gives each shot a 10% chance to become a homing shot. A homing shot locks onto the nearest enemy and curves toward it (a turn rate of 360 degrees per second), and keeps the lock until that enemy dies. Each Homing stack allows one target pick per shot: the first lock uses one, and each later re-lock uses another. When the target dies and no picks are left, the shot keeps flying in its direction of momentum. Each stack adds another 10% chance. |
+
+**Momentum:** every shot inherits a little of the character's turning. The character stays in place and only turns, so this is the momentum used. It pushes the shot sideways from the aim, capped at 5% of the shot's speed, so it is subtle. The shot keeps this momentum until it bounces off an edge or an enemy, which clears it.
 
 **Synergies** turn on when both legendaries of a pair are owned:
 
@@ -120,6 +123,9 @@ Stat Codes and run stat boosts are lost when you die.
 | Ricochet  | Bounce + Pierce   | A bounce clears the shot's memory, so it can hit enemies it already passed |
 | Crossfire | Bounce + Splitter | Each extra splitter stream gets +1 bounce. A shot bounces off an enemy it hits instead of stopping (uses one bounce) |
 | Barrage   | Pierce + Splitter | When a shot pierces an enemy, it splits in two. The copy turns slightly away and cannot split again |
+| Relay     | Homing + Bounce   | On each hit, a homing shot jumps to the nearest other enemy and keeps its momentum and direction. It can jump as many times as the character has Bounce stacks. When those jumps are used up, the shot disappears on its next hit instead of jumping |
+| Double Tap | Homing + Pierce  | A homing shot deals damage twice on contact, as two separate hits (each with its own crit roll). The second only lands if the enemy survived the first |
+| Echo      | Homing + Splitter | Each re-lock (using one of the shot's Homing picks) fires a weaker echo (half damage) toward the nearest enemy other than the new target. Echoes do not echo, and a shot can only re-lock as many times as it has Homing stacks |
 
 ## Consumables (bought in the round)
 
@@ -203,7 +209,7 @@ Non-circle player shapes turn to face your aim. **SETTINGS > COSMETIC AIM SPIN**
 - **STAT:** spend a Stat Code on a random stat (3 offers)
 - **SHOP:** buy consumables (the round pauses while open)
 - **Bag:** open or close the inventory. Drag items onto the field to place them
-- After death → upgrade shop. **MAIN MENU** on the left of the footer goes back to the main menu; **START NEXT RUN** on the right starts a new run. Swipe left for the **RUN STATS** page (time survived, kills and kills per minute, kills by type, exploders, boss kills, damage dealt and taken, biggest hit, crit hits, dodges, Code Bits earned, stat upgrades, legendaries, consumables placed, enemy speed and arena zoom). Swipe right to go back. The pips at the bottom show the current page
+- After death → upgrade shop. **AUTO NEXT ROUND** sits above the footer on the upgrade page. Tap it to turn the feature on or off (it is saved). When it is on, a 10 second countdown starts as soon as the run ends, and the next run starts by itself when it reaches zero. Turning it off stops the countdown, and START NEXT RUN still starts the run at any time. **MAIN MENU** on the left of the footer goes back to the main menu; **START NEXT RUN** on the right starts a new run. Swipe left for the **RUN STATS** page (time survived, kills and kills per minute, kills by type, exploders, boss kills, damage dealt and taken, biggest hit, crit hits, dodges, Code Bits earned, stat upgrades, legendaries, consumables placed, enemy speed and arena zoom). Swipe right to go back. The pips at the bottom show the current page
 - Tap upgrades to spend Code Bits
 - Drag inside the shop border to scroll the upgrade list
 - Tap an upgrade to buy it once. Hold it to keep buying

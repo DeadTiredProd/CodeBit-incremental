@@ -11,6 +11,13 @@ public class Projectile {
     public int piercesLeft = 0;  // Pierce stacks still available for this shot
     public final List<Enemy> struck = new ArrayList<>();   // enemies already hit by this shot
     public boolean isCopy = false;   // a Barrage copy: it cannot split again
+    public boolean homing = false;   // Homing legendary: steers toward the nearest enemy
+    public Enemy lockTarget = null;  // enemy a homing shot is locked onto
+    public boolean isEcho = false;   // Echo from Homing + Splitter: weaker, straight, never echoes
+    public float damageScale = 1f;   // multiplier on this shot's damage
+    public int homingPicks = 0;      // enemies this shot may lock onto: one per Homing stack
+    public int relayLeft = 0;        // Relay teleports left: one per Bounce stack
+    public float driftX, driftY;     // momentum from the character's turning; cleared on a bounce
 
     public Projectile(float x, float y, float vx, float vy, Enemy target) {
         this.x = x;
