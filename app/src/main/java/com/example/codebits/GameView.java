@@ -2071,8 +2071,6 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
         float attackInterval = 1f / attackSpeed;
         if ((firePointerId != -1 || autoFire || aimPointerId != -1) && gameTime - lastAttackGameTime >= attackInterval) {
             float speed = projectileSpeed;
-            // Homing: each stack gives each shot a 10% chance to home
-            float homingChance = clamp01(HOMING_CHANCE_PER_STACK * legendaryStacks[LEG_HOMING]);
             // Momentum: a small share of the character's turning, pushed sideways from the aim
             float drift = Math.max(-speed * MOMENTUM_MAX_FRACTION,
                     Math.min(speed * MOMENTUM_MAX_FRACTION, aimTurnRate * MOMENTUM_PER_TURN));
@@ -2098,7 +2096,8 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
                 shot.piercesLeft = legendaryStacks[LEG_PIERCE];
                 shot.driftX = driftX;
                 shot.driftY = driftY;
-                shot.homing = homingChance > 0f && random.nextFloat() < homingChance;
+                // Once the Homing drop is picked up, every shot is a homing shot
+                shot.homing = legendaryStacks[LEG_HOMING] > 0;
                 shot.homingPicks = legendaryStacks[LEG_HOMING];
                 shot.relayLeft = legendaryStacks[LEG_BOUNCE];
                 // Synergies on the extra splitter streams: Crossfire (+1 bounce) and Barrage (+1 pierce)
@@ -2857,8 +2856,7 @@ public class GameView extends SurfaceView implements SurfaceHolder.Callback {
     private static final String[] PAGE_NAMES = {"PLAYER", "BACKGROUND", "ENEMIES", "DOTS"};
     private static final float SPIRAL_LINE = 0.18f;   // spiral line thickness, as a fraction of the shape radius
     private static final float BARRAGE_SPREAD = 0.2f;     // radians the Barrage copy turns away from the original
-    // Homing: each stack gives each shot a 10% chance to home. Homing shots turn toward their enemy at this rate.
-    private static final float HOMING_CHANCE_PER_STACK = 0.10f;
+    // Homing shots turn toward their enemy at this rate.
     private static final float HOMING_TURN_RATE = (float) Math.toRadians(360.0);
     private static final float ECHO_DAMAGE_SCALE = 0.5f;     // Echo shots from Homing + Splitter hit at half damage
     // Momentum: shots inherit a little of the character's turning (px/s per rad/s), capped as a share of shot speed
